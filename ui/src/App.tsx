@@ -14,6 +14,7 @@ import { RecordingControls, RecordingControlsProps } from "./components/Recordin
 import { StatusBar, ConnectionState, HealthState } from "./components/StatusBar";
 import { SettingsPanel, SettingsPanelProps } from "./components/SettingsPanel";
 import { ToastContainer, Toast } from "./components/ToastContainer";
+import { canRecordPreview } from "./previewRecordability.mjs";
 
 import "./App.css";
 
@@ -54,8 +55,11 @@ function App() {
   const mediaElsRef = useRef<Map<string, HTMLImageElement | HTMLVideoElement>>(new Map());
   const frameCountRef = useRef(0);
   const lastTimeRef = useRef(performance.now());
+  const lastRenderedAtRef = useRef(0);
   const rafRef = useRef<number | null>(null);
+  const previewHasFrameRef = useRef(false);
   const recordingTimerRef = useRef<number | null>(null);
+  const countdownTimerRef = useRef<number | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
   const toastIdRef = useRef(0);
@@ -74,6 +78,7 @@ function App() {
   const [fps, setFps] = useState<number>(0);
   const [resolution, setResolution] = useState<string>("1920x1080");
   const [isCapturing, setIsCapturing] = useState<boolean>(false);
+  const [hasPreviewFrame, setHasPreviewFrame] = useState(false);
   const [connectionState, setConnectionState] = useState<ConnectionState>("Disconnected");
   const [sourceHealth, setSourceHealth] = useState<HealthState>("Uninitialized");
   const [autoReconnect, setAutoReconnect] = useState<boolean>(true);
@@ -109,11 +114,6 @@ function App() {
     }
   }, []);
 
-  const getPrimarySource = useCallback((): SourceType | null => {
-    const s = sources.find((s) => s.enabled && s.position === "primary");
-    return s ? s.id : sources.find((s) => s.enabled)?.id || null;
-  }, [sources]);
-
   const getActiveDrawables = useCallback((): string[] => {
     const fixed = sources
       .filter((s) => s.enabled)
@@ -127,7 +127,7 @@ function App() {
   }, [sources, mediaItems]);
 
   const drawSource = useCallback(
-    (ctx: CanvasRenderingContext2D, sourceId: string, x: number, y: number, w: number, h: number) => {
+    (ctx: CanvasRenderingContext2D, sourceId: string, x: number, y: number, w: number, h: number): boolean => {
       let vid: HTMLVideoElement | null = null;
       let img: HTMLImageElement | null = null;
       if (sourceId.startsWith("media:")) {
@@ -158,7 +158,7 @@ function App() {
         ctx.font = "12px var(--font-ui)";
         ctx.textAlign = "center";
         ctx.fillText(`${sourceId}: not ready`, x + w / 2, y + h / 2);
-        return;
+        return false;
       }
       const srcAspect = elW / Math.max(1, elH);
       const targetAspect = w / Math.max(1, h);
@@ -174,12 +174,22 @@ function App() {
         drawX = x + (w - drawW) / 2;
       }
       const el = vid ?? img!;
-      ctx.drawImage(el, Math.round(drawX), Math.round(drawY), Math.round(drawW), Math.round(drawH));
+      try {
+        ctx.drawImage(el, Math.round(drawX), Math.round(drawY), Math.round(drawW), Math.round(drawH));
+        return true;
+      } catch {
+        return false;
+      }
     },
     []
   );
 
-  const renderFrame = useCallback(() => {
+  const renderFrame = useCallback((now: number) => {
+    if (now - lastRenderedAtRef.current < 1000 / 30) {
+      rafRef.current = requestAnimationFrame(renderFrame);
+      return;
+    }
+    lastRenderedAtRef.current = now;
     const canvas = previewCanvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
@@ -187,22 +197,23 @@ function App() {
 
     const [width, height] = resolution.split("x").map(Number);
     const drawables = getActiveDrawables();
-    const canvasW = isPreviewMaximized ? window.innerWidth : 960;
-    const canvasH = isPreviewMaximized ? window.innerHeight : Math.round((960 * height) / width);
+    const canvasW = width;
+    const canvasH = height;
 
-    canvas.width = canvasW;
-    canvas.height = canvasH;
+    if (canvas.width !== canvasW) canvas.width = canvasW;
+    if (canvas.height !== canvasH) canvas.height = canvasH;
 
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, canvasW, canvasH);
+    let drewFrame = false;
 
     if (sceneLayout === "single") {
       const primary = drawables[0] ?? null;
-      if (primary) drawSource(ctx, primary, 0, 0, canvasW, canvasH);
+      if (primary) drewFrame = drawSource(ctx, primary, 0, 0, canvasW, canvasH);
     } else if (sceneLayout === "pip") {
       const primary = drawables[0] ?? null;
       const secondary = drawables[1] ?? null;
-      if (primary) drawSource(ctx, primary, 0, 0, canvasW, canvasH);
+      if (primary) drewFrame = drawSource(ctx, primary, 0, 0, canvasW, canvasH);
       if (secondary) {
         const pipW = canvasW * 0.3;
         const pipH = (pipW * height) / width;
@@ -210,15 +221,15 @@ function App() {
         const pipY = canvasH - pipH - 16;
         ctx.fillStyle = "#000";
         ctx.fillRect(pipX - 2, pipY - 2, pipW + 4, pipH + 4);
-        drawSource(ctx, secondary, pipX, pipY, pipW, pipH);
+        drewFrame = drawSource(ctx, secondary, pipX, pipY, pipW, pipH) || drewFrame;
         ctx.strokeStyle = "#00ff88";
         ctx.lineWidth = 2;
         ctx.strokeRect(pipX, pipY, pipW, pipH);
       }
     } else if (sceneLayout === "side_by_side") {
       const halfW = canvasW / 2;
-      if (drawables[0]) drawSource(ctx, drawables[0], 0, 0, halfW, canvasH);
-      if (drawables[1]) drawSource(ctx, drawables[1], halfW, 0, halfW, canvasH);
+      if (drawables[0]) drewFrame = drawSource(ctx, drawables[0], 0, 0, halfW, canvasH);
+      if (drawables[1]) drewFrame = drawSource(ctx, drawables[1], halfW, 0, halfW, canvasH) || drewFrame;
       ctx.strokeStyle = "#00ff88";
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -235,7 +246,7 @@ function App() {
         [halfW, halfH, halfW, halfH],
       ];
       slots.forEach(([sx, sy, sw, sh], idx) => {
-        if (drawables[idx]) drawSource(ctx, drawables[idx], sx, sy, sw, sh);
+        if (drawables[idx]) drewFrame = drawSource(ctx, drawables[idx], sx, sy, sw, sh) || drewFrame;
         else {
           ctx.fillStyle = "#111119";
           ctx.fillRect(sx + 1, sy + 1, sw - 2, sh - 2);
@@ -243,13 +254,16 @@ function App() {
       });
     }
 
+    if (previewHasFrameRef.current !== drewFrame) {
+      previewHasFrameRef.current = drewFrame;
+      setHasPreviewFrame(drewFrame);
+    }
     updateFps();
     rafRef.current = requestAnimationFrame(renderFrame);
   }, [
     sources,
     sceneLayout,
     resolution,
-    isPreviewMaximized,
     drawSource,
     getActiveDrawables,
     updateFps,
@@ -259,150 +273,172 @@ function App() {
   // Source management
   // ---------------------------------------------------------------------------
 
+  const connectStream = async (sourceId: SourceType, stream: MediaStream) => {
+    const video = document.createElement("video");
+    video.srcObject = stream;
+    video.muted = true;
+    video.autoplay = true;
+    video.playsInline = true;
+    Object.assign(video.style, {
+      position: "fixed",
+      width: "1px",
+      height: "1px",
+      opacity: "0",
+      pointerEvents: "none",
+      left: "-2px",
+      top: "-2px",
+    });
+    document.body.appendChild(video);
+    sourceStreamsRef.current.set(sourceId, stream);
+    sourceVideosRef.current.set(sourceId, video);
+
+    try {
+      await video.play();
+      if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+        await new Promise<void>((resolve, reject) => {
+          const timeout = window.setTimeout(
+            () => reject(new Error("The source did not provide a video frame in time.")),
+            8000
+          );
+          video.addEventListener(
+            "loadeddata",
+            () => {
+              window.clearTimeout(timeout);
+              resolve();
+            },
+            { once: true }
+          );
+        });
+      }
+      if (video.videoWidth === 0 || video.videoHeight === 0) {
+        throw new Error("The selected source has no video frames.");
+      }
+
+      stream.getVideoTracks().forEach((track) => {
+        track.addEventListener("ended", () => disableSource(sourceId), { once: true });
+      });
+    } catch (error) {
+      sourceStreamsRef.current.delete(sourceId);
+      sourceVideosRef.current.delete(sourceId);
+      stream.getTracks().forEach((track) => track.stop());
+      video.remove();
+      throw error;
+    }
+  };
+
+  const markSourceConnected = (sourceId: SourceType) => {
+    setSources((prev) => {
+      const hasPrimary = prev.some((source) => source.enabled && source.position === "primary");
+      return prev.map((source) =>
+        source.id === sourceId
+          ? {
+              ...source,
+              enabled: true,
+              active: true,
+              connected: true,
+              connecting: false,
+              error: undefined,
+              position: hasPrimary ? "secondary" : "primary",
+            }
+          : source
+      );
+    });
+    enabledSourcesRef.current.add(sourceId);
+    setIsCapturing(true);
+    setConnectionState("Connected");
+    setSourceHealth("Healthy");
+  };
+
   const enableSource = async (sourceId: SourceType) => {
+    setSources((prev) =>
+      prev.map((source) =>
+        source.id === sourceId
+          ? { ...source, connecting: true, error: undefined }
+          : source
+      )
+    );
+    setConnectionState("Reconnecting");
+    setSourceHealth("Degraded");
+
     try {
       if (sourceId === "screen") {
         const stream = await navigator.mediaDevices.getDisplayMedia({
           video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
           audio: false,
         });
-        sourceStreamsRef.current.set("screen", stream);
-
-        const vid = document.createElement("video");
-        vid.srcObject = stream;
-        vid.autoplay = true;
-        vid.playsInline = true;
-        vid.style.display = "none";
-        document.body.appendChild(vid);
-        sourceVideosRef.current.set("screen", vid);
-
-        setSources((prev) =>
-          prev.map((s) =>
-            s.id === sourceId
-              ? { ...s, enabled: true, active: true, connected: true, position: "primary" }
-              : s.position === "primary" && s.enabled
-              ? { ...s, position: "secondary" }
-              : s
-          )
-        );
-        enabledSourcesRef.current.add("screen");
-        setConnectionState("Connected");
-        setSourceHealth("Healthy");
-        setIsCapturing(true);
-        showToast("Screen capture enabled", "success");
+        await connectStream(sourceId, stream);
+        markSourceConnected(sourceId);
+        showToast("Screen sharing is live. Drag media onto the preview to add it.", "success");
       } else if (sourceId === "generic") {
         const stream = await navigator.mediaDevices.getUserMedia({
           video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
           audio: false,
         });
-        sourceStreamsRef.current.set("generic", stream);
-
-        const vid = document.createElement("video");
-        vid.srcObject = stream;
-        vid.autoplay = true;
-        vid.playsInline = true;
-        vid.style.display = "none";
-        document.body.appendChild(vid);
-        sourceVideosRef.current.set("generic", vid);
-
-        setSources((prev) => {
-          const hasPrimary = prev.some((s) => s.enabled && s.position === "primary");
-          return prev.map((s) =>
-            s.id === sourceId
-              ? { ...s, enabled: true, active: true, connected: true, position: hasPrimary ? "secondary" : "primary" }
-              : s
-          );
-        });
-        enabledSourcesRef.current.add("generic");
-        setConnectionState("Connected");
-        setSourceHealth("Healthy");
-        setIsCapturing(true);
-        showToast("Generic webcam enabled", "success");
+        await connectStream(sourceId, stream);
+        markSourceConnected(sourceId);
+        showToast("Webcam is live.", "success");
       } else if (sourceId === "gopro") {
-        const detection = await invoke<GoProDetection>("detect_gopro");
-
-        if (detection.camera_named && detection.camera_index !== null) {
-          const [w, h] = resolution.split("x").map(Number);
-          await invoke("init_uvc_source", {
-            cameraIndex: detection.camera_index,
-            width: w,
-            height: h,
-            fps: 30,
-          });
-          await invoke("connect_uvc_source");
-
-          setSources((prev) => {
-            const hasPrimary = prev.some((s) => s.enabled && s.position === "primary");
-            return prev.map((s) =>
-              s.id === sourceId
-                ? { ...s, enabled: true, active: true, connected: true, position: hasPrimary ? "secondary" : "primary" }
-                : s
-            );
-          });
-          enabledSourcesRef.current.add("gopro");
-          setConnectionState("Connected");
-          setSourceHealth("Healthy");
-          setIsCapturing(true);
-          showToast("GoPro connected via native UVC", "success");
-        } else if (detection.usb_vid_match) {
-          showToast(
-            "Hero 8 detected (RNDIS mode). Opening screen capture for GoPro Utility window.",
-            "info"
-          );
-
-          const stream = await navigator.mediaDevices.getDisplayMedia({
-            video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
+        let devices = await navigator.mediaDevices.enumerateDevices();
+        let camera = devices.find(
+          (device) =>
+            device.kind === "videoinput" &&
+            /gopro|hero/i.test(device.label)
+        );
+        if (!camera) {
+          const permissionProbe = await navigator.mediaDevices.getUserMedia({
+            video: true,
             audio: false,
           });
-          sourceStreamsRef.current.set("screen-fallback", stream);
-
-          const vid = document.createElement("video");
-          vid.srcObject = stream;
-          vid.autoplay = true;
-          vid.playsInline = true;
-          vid.style.display = "none";
-          document.body.appendChild(vid);
-          sourceVideosRef.current.set("screen-fallback", vid);
-
-          setSources((prev) => {
-            const hasPrimary = prev.some((s) => s.enabled && s.position === "primary");
-            return prev.map((s) =>
-              s.id === "screen"
-                ? { ...s, enabled: true, active: true, connected: true, position: hasPrimary ? "secondary" : "primary" }
-                : s.id === sourceId
-                ? { ...s, enabled: true, active: true, connected: true, position: "inactive" }
-                : s
-            );
-          });
-          enabledSourcesRef.current.add("screen-fallback");
-          setConnectionState("Connected");
-          setSourceHealth("Healthy");
-          setIsCapturing(true);
-          showToast("Screen capture active - position GoPro Utility window in view", "success");
-        } else {
-          showToast(detection.message, "error");
-          return;
+          permissionProbe.getTracks().forEach((track) => track.stop());
+          devices = await navigator.mediaDevices.enumerateDevices();
+          camera = devices.find(
+            (device) =>
+              device.kind === "videoinput" &&
+              /gopro|hero/i.test(device.label)
+          );
         }
+        if (!camera) {
+          const detection = await invoke<GoProDetection>("detect_gopro");
+          const hint = detection.usb_vid_match
+            ? "The GoPro is connected but is not exposed as a camera. Start GoPro Webcam Utility, then enable Screen and choose its preview window."
+            : "Put the GoPro into Webcam mode and install/start GoPro Webcam Utility, then try again.";
+          throw new Error(hint);
+        }
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            deviceId: { exact: camera.deviceId },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+            frameRate: { ideal: 30 },
+          },
+          audio: false,
+        });
+        await connectStream(sourceId, stream);
+        markSourceConnected(sourceId);
+        showToast(`Connected to ${camera.label || "GoPro"}.`, "success");
       } else {
-        showToast(`${sourceId} not implemented yet`, "info");
-        return;
+        throw new Error(`${sourceId} input is not supported yet.`);
       }
-
-      setIsCapturing(true);
-      setConnectionState("Connected");
-      setSourceHealth("Healthy");
-      showToast(`${sourceId} connected`, "success");
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      setSources((prev) =>
+        prev.map((source) =>
+          source.id === sourceId
+            ? { ...source, enabled: false, active: false, connected: false, connecting: false, error: msg }
+            : source
+        )
+      );
+      setConnectionState(enabledSourcesRef.current.size > 0 ? "Connected" : "Disconnected");
+      setSourceHealth(enabledSourcesRef.current.size > 0 ? "Healthy" : "Degraded");
       showToast(`Failed to enable ${sourceId}: ${msg}`, "error");
     }
   };
 
   const disableSource = (sourceId: SourceType) => {
     const stream = sourceStreamsRef.current.get(sourceId);
+    sourceStreamsRef.current.delete(sourceId);
     if (stream) {
       stream.getTracks().forEach((t) => t.stop());
-      sourceStreamsRef.current.delete(sourceId);
     }
     const vid = sourceVideosRef.current.get(sourceId);
     if (vid) {
@@ -412,20 +448,19 @@ function App() {
 
     setSources((prev) =>
       prev.map((s) =>
-        s.id === sourceId ? { ...s, enabled: false, active: false, connected: false, position: "inactive" } : s
+        s.id === sourceId
+          ? { ...s, enabled: false, active: false, connected: false, connecting: false, error: undefined, position: "inactive" }
+          : s
       )
     );
     enabledSourcesRef.current.delete(sourceId);
-
-    if (sourceId === "gopro") {
-      invoke("disconnect_uvc_source").catch(console.error);
-    }
-    if (sourceId === "screen-fallback") {
-      invoke("disconnect_uvc_source").catch(console.error);
-    }
-
-    const remaining = enabledSourcesRef.current.size;
+    const hasMedia = mediaItemsRef.current.some((item) => item.enabled);
+    const remaining = enabledSourcesRef.current.size + Number(hasMedia);
     setIsCapturing(remaining > 0);
+    if (remaining === 0) {
+      previewHasFrameRef.current = false;
+      setHasPreviewFrame(false);
+    }
     setConnectionState(remaining > 0 ? "Connected" : "Disconnected");
     setSourceHealth(remaining > 0 ? "Healthy" : "Disconnected");
   };
@@ -510,26 +545,48 @@ function App() {
     vid.autoplay = true;
     vid.playsInline = true;
     vid.crossOrigin = "anonymous";
-    vid.style.display = "none";
+    Object.assign(vid.style, {
+      position: "fixed",
+      width: "1px",
+      height: "1px",
+      opacity: "0",
+      pointerEvents: "none",
+      left: "-2px",
+      top: "-2px",
+    });
     document.body.appendChild(vid);
     vid.play().catch(() => {});
     return vid;
   };
 
   const toggleMedia = (id: string) => {
-    mediaItemsRef.current = mediaItemsRef.current.map((m) =>
-      m.id === id ? { ...m, enabled: !m.enabled, active: !m.enabled } : m
-    );
+    mediaItemsRef.current = mediaItemsRef.current.map((item) => {
+      if (item.id !== id) return item;
+      const enabled = !item.enabled;
+      const element = mediaElsRef.current.get(id);
+      if (element instanceof HTMLVideoElement) {
+        if (enabled) void element.play().catch(() => {});
+        else element.pause();
+      }
+      return { ...item, enabled, active: enabled };
+    });
     setMediaItems(mediaItemsRef.current);
     const remaining =
       mediaItemsRef.current.filter((m) => m.enabled).length +
       enabledSourcesRef.current.size;
     setIsCapturing(remaining > 0);
+    if (remaining === 0) {
+      previewHasFrameRef.current = false;
+      setHasPreviewFrame(false);
+    }
   };
 
   const removeMedia = (id: string) => {
     const el = mediaElsRef.current.get(id);
-    if (el instanceof HTMLVideoElement) el.remove();
+    if (el instanceof HTMLVideoElement) {
+      el.pause();
+      el.remove();
+    }
     mediaElsRef.current.delete(id);
     mediaItemsRef.current = mediaItemsRef.current.filter((m) => m.id !== id);
     setMediaItems(mediaItemsRef.current);
@@ -541,20 +598,22 @@ function App() {
 
   // Drop media from library onto preview -> enable it in composition
   const handleMediaDrop = useCallback(
-    (items: MediaItem[]) => {
-      items.forEach((item) => {
-        const already = mediaItemsRef.current.some((m) => m.id === item.id);
-        if (!already) {
-          mediaElsRef.current.set(item.id, loadMediaElement(pathToUrl(item.path), item.kind));
-          mediaItemsRef.current = [...mediaItemsRef.current, item];
-          setMediaItems(mediaItemsRef.current);
-        }
-        toggleMedia(item.id);
+    (mediaIds: string[]) => {
+      const selected = new Set(mediaIds);
+      mediaItemsRef.current = mediaItemsRef.current.map((item) =>
+        selected.has(item.id) ? { ...item, enabled: true, active: true } : item
+      );
+      selected.forEach((id) => {
+        const element = mediaElsRef.current.get(id);
+        if (element instanceof HTMLVideoElement) void element.play().catch(() => {});
       });
-      setIsCapturing(true);
-      showToast(`${items.length} item(s) added to preview`, "success");
+      setMediaItems(mediaItemsRef.current);
+      if (selected.size > 0) {
+        setIsCapturing(true);
+        showToast(`${selected.size} item(s) added to the preview`, "success");
+      }
     },
-    [pathToUrl, loadMediaElement, toggleMedia]
+    [showToast]
   );
 
   // ---------------------------------------------------------------------------
@@ -562,6 +621,11 @@ function App() {
   // ---------------------------------------------------------------------------
 
   const stopCapture = useCallback(() => {
+    if (countdownTimerRef.current) {
+      clearInterval(countdownTimerRef.current);
+      countdownTimerRef.current = null;
+      setCountdownValue(null);
+    }
     if (recordingState.state === "recording" || recordingState.state === "paused") {
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
         mediaRecorderRef.current.stop();
@@ -574,6 +638,15 @@ function App() {
 
     enabledSourcesRef.current.forEach((id) => disableSource(id));
     enabledSourcesRef.current.clear();
+    mediaItemsRef.current = mediaItemsRef.current.map((item) => ({
+      ...item,
+      enabled: false,
+      active: false,
+    }));
+    mediaElsRef.current.forEach((element) => {
+      if (element instanceof HTMLVideoElement) element.pause();
+    });
+    setMediaItems(mediaItemsRef.current);
 
     invoke("disconnect_screen_source").catch(console.error);
     invoke("disconnect_uvc_source").catch(console.error);
@@ -581,6 +654,8 @@ function App() {
     setConnectionState("Disconnected");
     setFps(0);
     setIsCapturing(false);
+    previewHasFrameRef.current = false;
+    setHasPreviewFrame(false);
     setRecordingState({ state: "idle", duration: 0, filePath: null, error: null });
   }, [recordingState]);
 
@@ -595,33 +670,53 @@ function App() {
           setCountdownValue(count);
         } else {
           clearInterval(timer);
+          countdownTimerRef.current = null;
           setCountdownValue(null);
+          if (!previewHasFrameRef.current) {
+            const message = "The source stopped before recording could start.";
+            setRecordingState({ state: "idle", duration: 0, filePath: null, error: message });
+            showToast(message, "error");
+            return;
+          }
           setRecordingState({ state: "recording", duration: 0, filePath: null, error: null });
           onComplete();
         }
       }, 1000);
+      countdownTimerRef.current = timer;
     },
-    []
+    [showToast]
   );
 
   const startRecording = useCallback(() => {
-    const primary = getPrimarySource();
-    if (!primary) {
-      showToast("No video source active. Please enable a camera source first.", "error");
+    if (!canRecordPreview(isCapturing, previewHasFrameRef.current, previewCanvasRef.current)) {
+      const message = "No live frame to record yet. Connect a source and wait for the preview to appear.";
+      setRecordingState((prev) => ({ ...prev, error: message }));
+      showToast(message, "error");
       return;
     }
 
     startCountdown(() => {
       recordedChunksRef.current = [];
       const canvas = previewCanvasRef.current;
-      if (!canvas) return;
+      if (!canvas || canvas.width === 0 || canvas.height === 0) {
+        setRecordingState({ state: "idle", duration: 0, filePath: null, error: "Preview canvas is not ready." });
+        showToast("Preview canvas is not ready. Reconnect the source and try again.", "error");
+        return;
+      }
 
-      const stream = canvas.captureStream(30);
-      const mimeType = "video/webm; codecs=vp9";
-
+      let captureStream: MediaStream | null = null;
       try {
+        const stream = canvas.captureStream(30);
+        captureStream = stream;
+        if (stream.getVideoTracks().length === 0) {
+          throw new Error("Could not capture the preview.");
+        }
+        const mimeType = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"].find(
+          (type) => MediaRecorder.isTypeSupported(type)
+        );
+        if (!mimeType) throw new Error("This WebView does not support WebM recording.");
         const mediaRecorder = new MediaRecorder(stream, {
-          mimeType: MediaRecorder.isTypeSupported(mimeType) ? mimeType : "video/webm",
+          mimeType,
         });
 
         mediaRecorder.ondataavailable = (event) => {
@@ -632,6 +727,18 @@ function App() {
 
         mediaRecorder.onstop = () => {
           const blob = new Blob(recordedChunksRef.current, { type: "video/webm" });
+          stream.getTracks().forEach((track) => track.stop());
+          mediaRecorderRef.current = null;
+          if (blob.size === 0) {
+            showToast("Recording produced no video data. Reconnect the source and try again.", "error");
+            setRecordingState({
+              state: "idle",
+              duration: 0,
+              filePath: null,
+              error: "No frames were recorded.",
+            });
+            return;
+          }
           const url = URL.createObjectURL(blob);
           const a = document.createElement("a");
           a.href = url;
@@ -639,12 +746,17 @@ function App() {
           document.body.appendChild(a);
           a.click();
           document.body.removeChild(a);
-          URL.revokeObjectURL(url);
+          window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
           showToast("Recording saved to Downloads.", "success");
           setRecordingState((prev) => ({ ...prev, state: "idle", duration: 0 }));
         };
 
         mediaRecorder.onerror = () => {
+          stream.getTracks().forEach((track) => track.stop());
+          if (recordingTimerRef.current) {
+            clearInterval(recordingTimerRef.current);
+            recordingTimerRef.current = null;
+          }
           showToast("Recording error occurred. Check console.", "error");
           setRecordingState((prev) => ({ ...prev, state: "idle", error: "Recording failed" }));
         };
@@ -660,11 +772,12 @@ function App() {
 
         showToast("Recording started!", "success");
       } catch (err) {
+        captureStream?.getTracks().forEach((track) => track.stop());
         showToast("Failed to start recording: " + String(err), "error");
         setRecordingState({ state: "idle", duration: 0, filePath: null, error: String(err) });
       }
     });
-  }, [showToast, startCountdown, getPrimarySource]);
+  }, [showToast, startCountdown, isCapturing]);
 
   const stopRecording = useCallback(() => {
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
@@ -733,12 +846,17 @@ function App() {
     return () => {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
+      if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
       enabledSourcesRef.current.forEach((id) => {
         const stream = sourceStreamsRef.current.get(id);
         if (stream) stream.getTracks().forEach((t) => t.stop());
         const vid = sourceVideosRef.current.get(id);
         if (vid) vid.remove();
       });
+      mediaElsRef.current.forEach((element) => {
+        if (element instanceof HTMLVideoElement) element.remove();
+      });
+      mediaRecorderRef.current?.stream.getTracks().forEach((track) => track.stop());
     };
   }, []);
 
@@ -760,7 +878,7 @@ function App() {
   const recordingProps: RecordingControlsProps = {
     state: recordingState.state,
     duration: recordingState.duration,
-    isCapturing,
+    canRecord: canRecordPreview(isCapturing, hasPreviewFrame, previewCanvasRef.current),
     onRecord: startRecording,
     onStop: stopRecording,
     countdownValue,
@@ -768,11 +886,14 @@ function App() {
   };
 
   const previewProps: PreviewPanelProps = {
+    canvasRef: previewCanvasRef,
     isCapturing,
+    hasFrame: hasPreviewFrame,
     recording: recordingState.state === "recording",
     maximized: isPreviewMaximized,
     onMaximizeToggle: () => setIsPreviewMaximized((prev) => !prev),
     onDoubleClick: () => setIsPreviewMaximized((prev) => !prev),
+    onDropMedia: handleMediaDrop,
   };
 
   return (
@@ -840,8 +961,6 @@ function App() {
             onToggle={toggleMedia}
             onRemove={removeMedia}
             onImport={importMedia}
-            onDrop={handleMediaDrop}
-            isCapturing={isCapturing}
           />
 
           {/* Status bar (full-width row) */}

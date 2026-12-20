@@ -17,8 +17,6 @@ export interface MediaLibraryProps {
   onToggle: (id: string) => void;
   onRemove: (id: string) => void;
   onImport: () => Promise<void>;
-  onDrop: (items: MediaItem[], x: number, y: number) => void;
-  isCapturing: boolean;
 }
 
 export function MediaLibrary({
@@ -26,8 +24,6 @@ export function MediaLibrary({
   onToggle,
   onRemove,
   onImport,
-  onDrop,
-  isCapturing,
 }: MediaLibraryProps) {
   const searchRef = useRef<HTMLInputElement>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -39,28 +35,6 @@ export function MediaLibrary({
   const filtered = mediaItems.filter(
     (m) => !searchQuery || m.name.toLowerCase().includes(searchQuery.toLowerCase())
   );
-
-  const handleDrop = useCallback(
-    (e: React.DragEvent) => {
-      e.preventDefault();
-      const itemsJson = e.dataTransfer.getData("application/studigo-media");
-      if (!itemsJson) return;
-      try {
-        const dropped = JSON.parse(itemsJson) as MediaItem[];
-        const rect = e.currentTarget.getBoundingClientRect();
-        const x = e.clientX - rect.left;
-        const y = e.clientY - rect.top;
-        onDrop(dropped, x, y);
-      } catch {
-        // ignore malformed drop payload
-      }
-    },
-    [onDrop]
-  );
-
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-  }, []);
 
   const handleImport = useCallback(async () => {
     await onImport();
@@ -83,7 +57,7 @@ export function MediaLibrary({
               onChange={handleSearchChange}
               autoFocus
             />
-            <button className="media-import" onClick={handleImport} disabled={!isCapturing}>
+            <button className="media-import" onClick={handleImport}>
               <span>＋</span> Import Media
             </button>
           </div>
@@ -114,17 +88,12 @@ export function MediaLibrary({
             value={searchQuery}
             onChange={handleSearchChange}
           />
-          <button className="media-import" onClick={handleImport} disabled={!isCapturing}>
+          <button className="media-import" onClick={handleImport}>
             <span>＋</span> Import Media
           </button>
         </div>
 
-        <div
-          className="media-grid"
-          onDrop={handleDrop}
-          onDragOver={handleDragOver}
-          onDragLeave={(e) => e.preventDefault()}
-        >
+        <div className="media-grid">
           {filtered.map((item) => (
             <div
               key={item.id}
@@ -140,13 +109,19 @@ export function MediaLibrary({
               <div className="media-kind-badge">
                 {item.kind === "image" ? "🖼️" : "🎞️"}
               </div>
-              <img
-                className="media-thumb"
-                src={convertFileSrc(item.path)}
-                alt={item.name}
-                width={120}
-                height={68}
-              />
+              {item.kind === "image" ? (
+                <img
+                  className="media-thumb"
+                  src={convertFileSrc(item.path)}
+                  alt={item.name}
+                  width={120}
+                  height={68}
+                />
+              ) : (
+                <div className="media-video-placeholder" aria-hidden="true">
+                  ▶
+                </div>
+              )}
               <div className="media-name">{item.name}</div>
               <button
                 type="button"

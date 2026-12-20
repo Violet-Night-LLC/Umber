@@ -1,7 +1,7 @@
 export interface RecordingControlsProps {
   state: "idle" | "countdown" | "recording" | "paused" | "stopped";
   duration: number;
-  isCapturing: boolean;
+  canRecord: boolean;
   onRecord: () => void;
   onStop: () => void;
   countdownValue: number | null;
@@ -11,7 +11,7 @@ export interface RecordingControlsProps {
 export function RecordingControls({
   state,
   duration,
-  isCapturing,
+  canRecord,
   onRecord,
   onStop,
   countdownValue,
@@ -24,10 +24,10 @@ export function RecordingControls({
   };
 
   const idleHint =
-    state === "idle" && !isCapturing
-      ? "Enable a camera source first"
+    state === "idle" && !canRecord
+      ? "Connect a source and wait for the preview"
       : state === "idle"
-      ? "Ready to record"
+      ? "Ready · saves to Downloads"
       : null;
 
   return (
@@ -43,8 +43,8 @@ export function RecordingControls({
               type="button"
               className="record-btn-large record"
               onClick={onRecord}
-              disabled={!isCapturing}
-              aria-label={!isCapturing ? "Enable a source first" : "Start recording"}
+              disabled={!canRecord}
+              aria-label={!canRecord ? "Wait for a live preview" : "Start recording"}
             >
               <span className="record-icon">🔴</span>
               Record
@@ -77,6 +77,7 @@ export function RecordingControls({
               type="button"
               className="record-btn-large record"
               onClick={onRecord}
+              disabled={!canRecord}
               aria-label="Record again"
             >
               <span className="record-icon">🔴</span>

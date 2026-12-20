@@ -8,6 +8,8 @@ export interface SourceState {
   enabled: boolean;
   active: boolean;
   connected: boolean;
+  connecting?: boolean;
+  error?: string;
   position: "primary" | "secondary" | "inactive";
 }
 
@@ -45,10 +47,18 @@ export function SourcePanel({
         <div className="source-list">
           {sources.map((source) => {
             const disabled = source.id === "wifi" || source.id === "bluetooth";
+            const rowState = source.error
+              ? "error"
+              : source.connecting
+              ? "connecting"
+              : source.connected
+              ? "active"
+              : "";
             return (
               <div
                 key={source.id}
-                className={`source-row ${source.enabled ? "active" : ""} ${source.connected ? "" : "disabled"}${source.id === "gopro" && !source.connected ? " error" : ""}`}
+                className={`source-row ${source.enabled ? "active" : ""} ${rowState}`}
+                title={source.error}
               >
                 <button
                   type="button"
@@ -56,7 +66,9 @@ export function SourcePanel({
                   role="switch"
                   aria-checked={source.enabled}
                   onClick={() => handleToggle(source.id)}
-                  disabled={disabled}
+                  disabled={disabled || source.connecting}
+                  aria-label={source.enabled ? `Disable ${source.name}` : `Enable ${source.name}`}
+                  aria-busy={source.connecting ?? false}
                   title={
                     disabled
                       ? "Not yet implemented"
@@ -65,19 +77,32 @@ export function SourcePanel({
                       : `Enable ${source.name}`
                   }
                 />
-                <span className={`source-badge ${source.connected ? "online" : "error"}`} />
+                <span
+                  className={`source-badge ${source.connected ? "online" : source.connecting ? "connecting" : source.error ? "error" : ""}`}
+                  title={source.error ?? (source.connected ? "Connected" : source.connecting ? "Connecting" : "Ready")}
+                />
                 <div className="source-label">
                   <div className="source-name">{source.name}</div>
-                  {source.enabled && (
-                    <div className="source-sub">
-                      {source.id === "screen" ? "getDisplayMedia" :
-                       source.id === "gopro" ? "UVC / GoPro" :
-                       source.id === "generic" ? "Webcam" :
-                       source.id === "wifi" ? "Network" :
-                       source.id === "bluetooth" ? "Bluetooth LE" :
-                       "Screen fallback"}
-                    </div>
-                  )}
+                  <div className="source-sub">
+                    {source.error ??
+                      (source.connecting
+                        ? "Connecting…"
+                        : source.connected
+                        ? source.id === "screen"
+                          ? "Screen share"
+                          : source.id === "gopro"
+                          ? "GoPro camera"
+                          : source.id === "generic"
+                          ? "USB webcam"
+                          : source.id === "wifi"
+                          ? "Network"
+                          : source.id === "bluetooth"
+                          ? "Bluetooth LE"
+                          : "Screen fallback"
+                        : disabled
+                        ? "Not available yet"
+                        : "Ready to connect")}
+                  </div>
                 </div>
                 {source.enabled && (
                   <select

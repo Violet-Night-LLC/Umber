@@ -353,6 +353,10 @@ body {
   background: rgba(255, 71, 87, 0.08);
 }
 
+.source-row.connecting {
+  border-color: var(--warning);
+}
+
 .source-row.disabled {
   opacity: 0.5;
   filter: grayscale(0.4);
@@ -370,12 +374,12 @@ body {
   flex-shrink: 0;
 }
 
-.source-toggle:checked {
+.source-toggle[aria-checked="true"] {
   background: var(--accent-neon);
   border-color: var(--accent-neon);
 }
 
-.source-toggle:checked::after {
+.source-toggle[aria-checked="true"]::after {
   content: "";
   position: absolute;
   left: 20px;
@@ -388,7 +392,7 @@ body {
   transition: transform var(--transition-fast);
 }
 
-.source-toggle:not(:checked)::after {
+.source-toggle[aria-checked="false"]::after {
   content: "";
   position: absolute;
   left: 3px;
@@ -504,6 +508,27 @@ body {
   align-items: center;
   justify-content: center;
   min-height: 0;
+}
+
+.preview-stage.drop-target {
+  outline: 2px solid var(--accent-neon);
+  outline-offset: -4px;
+}
+
+.preview-drop-hint {
+  position: absolute;
+  inset: 16px;
+  z-index: 25;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--accent-neon);
+  border-radius: var(--radius-lg);
+  background: rgba(0, 20, 15, 0.82);
+  color: var(--accent-neon);
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  pointer-events: none;
 }
 
 .preview-canvas {
@@ -708,6 +733,18 @@ body {
   object-fit: cover;
   opacity: 0.85;
   transition: opacity var(--transition-fast);
+}
+
+.media-video-placeholder {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: var(--accent-neon);
+  background:
+    radial-gradient(circle at 50% 45%, rgba(0, 255, 136, 0.15), transparent 42%),
+    linear-gradient(135deg, #20242b, #11141a);
+  font-size: 1.25rem;
 }
 
 .media-card:hover .media-thumb {
@@ -1418,14 +1455,25 @@ body {
 }
 
 @media (max-width: 900px) {
+  .app-main {
+    display: block;
+    overflow: auto;
+  }
+
   .workspace {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto 1fr auto;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(280px, 45vh) auto minmax(220px, auto) auto;
     grid-template-areas:
       "sources"
       "preview"
       "controls"
-      "media";
+      "media"
+      "status";
+    overflow: visible;
+    min-height: 100%;
+  }
+  .source-panel {
+    min-height: 0;
   }
   .media-panel {
     max-height: 240px;

@@ -62,12 +62,18 @@ composited output.
 ### Run in development
 
 ```bash
-# Terminal 1 — Rust core + Tauri shell (also builds the UI)
-cd src-tauri
-cargo tauri dev
+# Install UI dependencies once
+cd ui
+npm ci
+cd ..
+
+# From the repository root — launches the single desktop app
+.\run-dev.bat
 ```
 
-The UI is served by Vite on port 5173 during development.
+The launcher uses the repository-local `.cargo-home` cache so Windows ACL
+problems in the global Cargo registry do not prevent package extraction. The
+UI is served by Vite on port 5173 during development.
 
 ### Build for distribution
 
