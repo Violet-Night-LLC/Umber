@@ -22,3 +22,4 @@ desktop.ini
 
 # Local scratch / dev-only (not for distribution)
 src-tauri/webcamtest.rs
+.cargo-home/

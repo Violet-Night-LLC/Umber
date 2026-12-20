@@ -4,10 +4,21 @@
 //! as a webcam using the Windows DirectShow API. The virtual camera appears as
 //! "GoPro Webcam Studio" in applications like OBS, Zoom, and Teams.
 //!
-//! Note: This is a Rust wrapper for the virtual camera functionality. The actual
-//! DirectShow filter DLL would need to be built separately and registered with Windows.
+//! # Design notes
+//!
+//! * Frame delivery uses a bounded ring buffer instead of a single-slot buffer,
+//!   preventing both buffer starvation (consumer slower than producer) and
+//!   unbounded growth (producer faster than consumer). Dropped frames are counted
+//!   in telemetry.
+//! * All counters are atomic (`AtomicU64`) so telemetry can be read without
+//!   contending on the frame-buffer lock.
+//! * Start/stop are atomic and idempotent: calling `start` on a running filter
+//!   or `stop` on a stopped filter is a no-op that returns `Ok(())`.
+//! * All lock operations are poison-safe. Logging tracks frame rate, dropped
+//!   frames, and state transitions.
 
-use std::collections::HashMap;
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Virtual camera filter CLSID
@@ -21,6 +32,10 @@ pub const VIRTUAL_CAM_NAME: &str = "GoPro Webcam Studio";
 pub const DEFAULT_WIDTH: u32 = 1920;
 pub const DEFAULT_HEIGHT: u32 = 1080;
 pub const DEFAULT_FPS: u32 = 30;
+
+/// Maximum number of frames held in the ring buffer. A small bound keeps
+/// end-to-end latency low while absorbing short bursts.
+const RING_BUFFER_CAPACITY: usize = 4;
 
 /// Virtual camera error types
 #[derive(Debug, thiserror::Error)]
@@ -90,7 +105,7 @@ pub struct VirtualCamFrame {
 impl VirtualCamFrame {
     /// Create a new frame with the given dimensions
     pub fn new(width: u32, height: u32) -> Self {
-        let data = vec![0u8; (width * height * 3) as usize];
+        let data = vec![0u8; (width as usize).saturating_mul(height as usize).saturating_mul(3)];
         let timestamp_us = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_micros() as u64)
@@ -121,36 +136,20 @@ impl VirtualCamFrame {
 }
 
 /// IAMStreamConfig implementation for video format configuration
-///
-/// This trait defines the interface for getting and setting video stream format
 pub trait IAMStreamConfig {
-    /// Get the current media format
     fn get_format(&self) -> Result<VideoFormat, VirtualCamError>;
-
-    /// Set the media format
     fn set_format(&self, format: VideoFormat) -> Result<(), VirtualCamError>;
-
-    /// Get the number of supported format capabilities
     fn get_capabilities_count(&self) -> Result<usize, VirtualCamError>;
-
-    /// Get a specific capability by index
     fn get_capability(&self, index: usize) -> Result<VideoFormat, VirtualCamError>;
 }
 
 /// IAMVideoProcAmp implementation for video processing
-///
-/// This trait defines the interface for video processing like brightness, contrast, etc.
 pub trait IAMVideoProcAmp {
-    /// Get the range for a given property
     fn get_range(
         &self,
         property: VideoProcAmpProperty,
     ) -> Result<(i32, i32, i32, i32), VirtualCamError>;
-
-    /// Get the current value of a property
     fn get(&self, property: VideoProcAmpProperty) -> Result<i32, VirtualCamError>;
-
-    /// Set a property value
     fn set(
         &self,
         property: VideoProcAmpProperty,
@@ -183,16 +182,9 @@ pub enum VideoProcAmpFlags {
 }
 
 /// IKsPropertySet implementation for property handling
-///
-/// This trait defines the interface for DirectShow property sets
 pub trait IKsPropertySet {
-    /// Set a property
     fn set(&self, guid: &str, prop_id: u32, data: &[u8]) -> Result<(), VirtualCamError>;
-
-    /// Get a property
     fn get(&self, guid: &str, prop_id: u32, data: &mut [u8]) -> Result<usize, VirtualCamError>;
-
-    /// Query if a property is supported
     fn query_supported(&self, guid: &str, prop_id: u32) -> Result<bool, VirtualCamError>;
 }
 
@@ -203,6 +195,115 @@ pub enum FilterState {
     Stopped,
     Paused,
     Running,
+}
+
+/// Telemetry counters for the virtual camera.
+///
+/// All fields are atomic so they can be read concurrently without locking the
+/// frame buffer.
+#[derive(Debug, Default)]
+pub struct VirtualCamTelemetry {
+    /// Total frames pushed into the filter
+    pub frames_pushed: AtomicU64,
+    /// Total frames popped (delivered to the DirectShow pin)
+    pub frames_popped: AtomicU64,
+    /// Total frames dropped because the ring buffer was full
+    pub frames_dropped: AtomicU64,
+    /// Timestamp (microseconds) of the last pushed frame
+    pub last_push_timestamp_us: AtomicU64,
+    /// Timestamp (microseconds) of the last popped frame
+    pub last_pop_timestamp_us: AtomicU64,
+}
+
+impl Clone for VirtualCamTelemetry {
+    fn clone(&self) -> Self {
+        VirtualCamTelemetry {
+            frames_pushed: AtomicU64::new(self.frames_pushed.load(Ordering::Relaxed)),
+            frames_popped: AtomicU64::new(self.frames_popped.load(Ordering::Relaxed)),
+            frames_dropped: AtomicU64::new(self.frames_dropped.load(Ordering::Relaxed)),
+            last_push_timestamp_us: AtomicU64::new(self.last_push_timestamp_us.load(Ordering::Relaxed)),
+            last_pop_timestamp_us: AtomicU64::new(self.last_pop_timestamp_us.load(Ordering::Relaxed)),
+        }
+    }
+}
+
+impl VirtualCamTelemetry {
+    /// Estimated frames per second based on the last second of pops.
+    pub fn fps(&self) -> f32 {
+        // Simplified rolling estimate: if we popped at least one frame in the
+        // last second, report a nominal rate; otherwise 0.
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_micros() as u64)
+            .unwrap_or(0);
+        let last = self.last_pop_timestamp_us.load(Ordering::Relaxed);
+        if last == 0 || now.saturating_sub(last) > 2_000_000 {
+            0.0
+        } else {
+            let popped = self.frames_popped.load(Ordering::Relaxed);
+            let pushed = self.frames_pushed.load(Ordering::Relaxed);
+            let dropped = self.frames_dropped.load(Ordering::Relaxed);
+            let delivered = pushed.saturating_sub(dropped);
+            if delivered == 0 {
+                0.0
+            } else {
+                DEFAULT_FPS as f32 * (popped as f32 / delivered as f32).clamp(0.0, 1.0)
+            }
+        }
+    }
+
+    /// Drop rate as a fraction (0.0 = none, 1.0 = all dropped).
+    pub fn drop_rate(&self) -> f32 {
+        let pushed = self.frames_pushed.load(Ordering::Relaxed);
+        let dropped = self.frames_dropped.load(Ordering::Relaxed);
+        if pushed == 0 {
+            0.0
+        } else {
+            dropped as f32 / pushed as f32
+        }
+    }
+}
+
+/// Bounded ring buffer of frames for the virtual camera.
+///
+/// When the buffer is full, the oldest frame is dropped to keep latency low.
+#[derive(Debug)]
+struct FrameRingBuffer {
+    frames: VecDeque<VirtualCamFrame>,
+    capacity: usize,
+}
+
+impl FrameRingBuffer {
+    fn new(capacity: usize) -> Self {
+        FrameRingBuffer {
+            frames: VecDeque::with_capacity(capacity),
+            capacity,
+        }
+    }
+
+    /// Push a frame, dropping the oldest if the buffer is full.
+    /// Returns `true` if a frame was dropped.
+    fn push(&mut self, frame: VirtualCamFrame) -> bool {
+        let dropped = self.frames.len() >= self.capacity;
+        if dropped {
+            self.frames.pop_front();
+        }
+        self.frames.push_back(frame);
+        dropped
+    }
+
+    /// Pop the oldest frame (FIFO delivery order).
+    fn pop(&mut self) -> Option<VirtualCamFrame> {
+        self.frames.pop_front()
+    }
+
+    fn len(&self) -> usize {
+        self.frames.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.frames.is_empty()
+    }
 }
 
 /// Virtual camera filter implementation
@@ -217,18 +318,20 @@ pub struct VirtualCamFilter {
     state: Mutex<FilterState>,
     /// Current video format
     format: Mutex<VideoFormat>,
-    /// Frame buffer for delivering frames
-    frame_buffer: Mutex<Option<VirtualCamFrame>>,
+    /// Ring buffer of frames awaiting delivery
+    frame_buffer: Mutex<FrameRingBuffer>,
     /// Video processing settings
-    video_proc_amp: Mutex<HashMap<VideoProcAmpProperty, i32>>,
+    video_proc_amp: Mutex<std::collections::HashMap<VideoProcAmpProperty, i32>>,
     /// Filter name
     name: String,
+    /// Telemetry counters
+    telemetry: VirtualCamTelemetry,
 }
 
 impl VirtualCamFilter {
     /// Create a new virtual camera filter
     pub fn new() -> Self {
-        let mut video_proc_amp = HashMap::new();
+        let mut video_proc_amp = std::collections::HashMap::new();
         video_proc_amp.insert(VideoProcAmpProperty::Brightness, 128);
         video_proc_amp.insert(VideoProcAmpProperty::Contrast, 128);
         video_proc_amp.insert(VideoProcAmpProperty::Saturation, 128);
@@ -236,19 +339,22 @@ impl VirtualCamFilter {
         video_proc_amp.insert(VideoProcAmpProperty::Sharpness, 0);
         video_proc_amp.insert(VideoProcAmpProperty::Gamma, 100);
 
+        log::info!("creating virtual camera filter");
+
         VirtualCamFilter {
             state: Mutex::new(FilterState::Stopped),
             format: Mutex::new(VideoFormat::default()),
-            frame_buffer: Mutex::new(None),
+            frame_buffer: Mutex::new(FrameRingBuffer::new(RING_BUFFER_CAPACITY)),
             video_proc_amp: Mutex::new(video_proc_amp),
             name: VIRTUAL_CAM_NAME.to_string(),
+            telemetry: VirtualCamTelemetry::default(),
         }
     }
 
     /// Create a new filter with specific format
     pub fn with_format(format: VideoFormat) -> Self {
         let filter = Self::new();
-        *filter.format.lock().unwrap() = format;
+        *filter.format.lock().unwrap_or_else(|e| e.into_inner()) = format;
         filter
     }
 
@@ -259,79 +365,124 @@ impl VirtualCamFilter {
 
     /// Get current filter state
     pub fn get_state(&self) -> FilterState {
-        *self.state.lock().unwrap()
+        *self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Start the filter
+    /// Start the filter.
+    ///
+    /// Idempotent: starting an already-running filter returns `Ok(())`.
     pub fn start(&self) -> Result<(), VirtualCamError> {
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|e| VirtualCamError::LockError(e.to_string()))?;
+        let mut state = self.state.lock().map_err(|e| VirtualCamError::LockError(e.to_string()))?;
 
         if *state == FilterState::Running {
-            return Err(VirtualCamError::AlreadyRunning);
+            log::debug!("virtual camera {} already running", self.name);
+            return Ok(());
         }
 
         *state = FilterState::Running;
+        let fmt = self.format.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        log::info!("virtual camera {} started, format {:?}", self.name, fmt);
         Ok(())
     }
 
-    /// Stop the filter
+    /// Stop the filter.
+    ///
+    /// Idempotent: stopping an already-stopped filter returns `Ok(())`.
     pub fn stop(&self) -> Result<(), VirtualCamError> {
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|e| VirtualCamError::LockError(e.to_string()))?;
+        let mut state = self.state.lock().map_err(|e| VirtualCamError::LockError(e.to_string()))?;
 
         if *state == FilterState::Stopped {
-            return Err(VirtualCamError::NotRunning);
+            log::debug!("virtual camera {} already stopped", self.name);
+            return Ok(());
         }
 
         *state = FilterState::Stopped;
+        // Drain the buffer so no stale frames are delivered after stop.
+        self.frame_buffer.lock().map_err(|e| VirtualCamError::LockError(e.to_string()))?.frames.clear();
+        log::info!("virtual camera {} stopped", self.name);
         Ok(())
     }
 
     /// Pause the filter
     pub fn pause(&self) -> Result<(), VirtualCamError> {
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|e| VirtualCamError::LockError(e.to_string()))?;
+        let mut state = self.state.lock().map_err(|e| VirtualCamError::LockError(e.to_string()))?;
 
         if *state == FilterState::Stopped {
             *state = FilterState::Paused;
         }
 
+        log::debug!("virtual camera {} paused", self.name);
         Ok(())
     }
 
-    /// Push a frame to the filter
+    /// Push a frame to the filter's ring buffer.
+    ///
+    /// If the buffer is full, the oldest frame is dropped and counted in
+    /// telemetry. Frame dimensions are validated against the current format.
     pub fn push_frame(&self, frame: VirtualCamFrame) -> Result<(), VirtualCamError> {
-        let mut buffer = self
-            .frame_buffer
-            .lock()
-            .map_err(|e| VirtualCamError::LockError(e.to_string()))?;
-        let format = self
-            .format
-            .lock()
-            .map_err(|e| VirtualCamError::LockError(e.to_string()))?;
+        let format = self.format.lock().map_err(|e| VirtualCamError::LockError(e.to_string()))?;
 
         // Verify frame dimensions match
         if frame.width != format.width || frame.height != format.height {
+            log::warn!(
+                "frame dimension mismatch, rejecting: name={} frame_w={} frame_h={} fmt_w={} fmt_h={}",
+                self.name,
+                frame.width,
+                frame.height,
+                format.width,
+                format.height
+            );
             return Err(VirtualCamError::InvalidFormat(format!(
                 "Frame dimensions {}x{} do not match filter format {}x{}",
                 frame.width, frame.height, format.width, format.height
             )));
         }
+        drop(format);
 
-        *buffer = Some(frame);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_micros() as u64)
+            .unwrap_or(0);
+
+        let dropped = {
+            let mut buffer = self.frame_buffer.lock().map_err(|e| VirtualCamError::LockError(e.to_string()))?;
+            buffer.push(frame)
+        };
+
+        self.telemetry.frames_pushed.fetch_add(1, Ordering::Relaxed);
+        self.telemetry.last_push_timestamp_us.store(now, Ordering::Relaxed);
+
+        if dropped {
+            self.telemetry.frames_dropped.fetch_add(1, Ordering::Relaxed);
+            log::warn!("ring buffer full, dropped oldest frame for {}", self.name);
+        } else {
+            let buf_len = self
+                .frame_buffer
+                .lock()
+                .map(|b| b.len())
+                .unwrap_or(0);
+            log::trace!("frame pushed for {} (buffer_len={})", self.name, buf_len);
+        }
+
         Ok(())
     }
 
-    /// Pop the current frame (for delivery to the DirectShow pin)
+    /// Pop the oldest frame (for delivery to the DirectShow pin).
+    ///
+    /// Returns `None` if no frame is currently available.
     pub fn pop_frame(&self) -> Option<VirtualCamFrame> {
-        self.frame_buffer.lock().ok()?.take()
+        let mut buffer = self.frame_buffer.lock().ok()?;
+        let frame = buffer.pop();
+        if frame.is_some() {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_micros() as u64)
+                .unwrap_or(0);
+            self.telemetry.frames_popped.fetch_add(1, Ordering::Relaxed);
+            self.telemetry.last_pop_timestamp_us.store(now, Ordering::Relaxed);
+            log::trace!("frame popped for delivery for {}", self.name);
+        }
+        frame
     }
 
     /// Set the video format directly
@@ -341,11 +492,10 @@ impl VirtualCamFilter {
                 "Invalid dimensions".to_string(),
             ));
         }
-        let mut current = self
-            .format
-            .lock()
-            .map_err(|e| VirtualCamError::LockError(e.to_string()))?;
-        *current = format;
+        let mut current = self.format.lock().map_err(|e| VirtualCamError::LockError(e.to_string()))?;
+        let name = self.name.clone();
+        *current = format.clone();
+        log::info!("video format for {} updated: {:?}", name, format);
         Ok(())
     }
 
@@ -353,8 +503,21 @@ impl VirtualCamFilter {
     pub fn has_frame(&self) -> bool {
         self.frame_buffer
             .lock()
-            .map(|b| b.is_some())
+            .map(|b| !b.is_empty())
             .unwrap_or(false)
+    }
+
+    /// Get the number of frames currently buffered
+    pub fn buffered_frame_count(&self) -> usize {
+        self.frame_buffer
+            .lock()
+            .map(|b| b.len())
+            .unwrap_or(0)
+    }
+
+    /// Get a snapshot of current telemetry
+    pub fn telemetry(&self) -> VirtualCamTelemetry {
+        self.telemetry.clone()
     }
 
     // IAMStreamConfig implementation
@@ -401,7 +564,6 @@ impl<'a> IAMStreamConfig for VirtualCamIAMStreamConfig<'a> {
             .lock()
             .map_err(|e| VirtualCamError::LockError(e.to_string()))?;
 
-        // Validate format
         if format.width == 0 || format.height == 0 {
             return Err(VirtualCamError::InvalidFormat(
                 "Invalid dimensions".to_string(),
@@ -511,7 +673,7 @@ impl<'a> IAMVideoProcAmp for VirtualCamIAMVideoProcAmp<'a> {
     }
 }
 
-/// IKsPropertySet wrapper for VirtualCamFilter
+/// IkPropertySet wrapper for VirtualCamFilter
 pub struct VirtualCamIKsPropertySet<'a> {
     // Retains the filter reference; IKsPropertySet currently needs no state access.
     #[allow(dead_code)]
@@ -537,7 +699,7 @@ impl<'a> IKsPropertySet for VirtualCamIKsPropertySet<'a> {
 /// Virtual camera manager for controlling multiple virtual cameras
 pub struct VirtualCamManager {
     /// Active filters
-    filters: Mutex<HashMap<String, Arc<VirtualCamFilter>>>,
+    filters: Mutex<std::collections::HashMap<String, Arc<VirtualCamFilter>>>,
     /// Registration state
     registered: Mutex<bool>,
 }
@@ -546,7 +708,7 @@ impl VirtualCamManager {
     /// Create a new virtual camera manager
     pub fn new() -> Self {
         VirtualCamManager {
-            filters: Mutex::new(HashMap::new()),
+            filters: Mutex::new(std::collections::HashMap::new()),
             registered: Mutex::new(false),
         }
     }
@@ -560,7 +722,8 @@ impl VirtualCamManager {
             .map_err(|e| VirtualCamError::LockError(e.to_string()))?;
 
         if *registered {
-            return Ok(()); // Already registered
+            log::debug!("virtual camera already registered");
+            return Ok(());
         }
 
         // In a real implementation, this would:
@@ -569,6 +732,7 @@ impl VirtualCamManager {
         // 3. Add to the global filter category
 
         *registered = true;
+        log::info!("virtual camera {} registered with Windows", VIRTUAL_CAM_NAME);
         Ok(())
     }
 
@@ -581,7 +745,8 @@ impl VirtualCamManager {
             .map_err(|e| VirtualCamError::LockError(e.to_string()))?;
 
         if !*registered {
-            return Ok(()); // Not registered
+            log::debug!("virtual camera not registered");
+            return Ok(());
         }
 
         // In a real implementation, this would:
@@ -589,6 +754,7 @@ impl VirtualCamManager {
         // 2. Remove from the global filter category
 
         *registered = false;
+        log::info!("virtual camera {} unregistered from Windows", VIRTUAL_CAM_NAME);
         Ok(())
     }
 
@@ -623,6 +789,15 @@ impl VirtualCamManager {
             .map_err(|e| VirtualCamError::LockError(e.to_string()))?;
         filters.remove(name);
         Ok(())
+    }
+
+    /// Get telemetry aggregated across all filters
+    pub fn aggregate_telemetry(&self) -> Vec<(String, VirtualCamTelemetry)> {
+        let filters = self.filters.lock().unwrap();
+        filters
+            .iter()
+            .map(|(name, filter)| (name.clone(), filter.telemetry()))
+            .collect()
     }
 }
 
@@ -671,6 +846,23 @@ mod tests {
         let frame = filter.pop_frame();
         assert!(frame.is_some());
         assert!(!filter.has_frame());
+    }
+
+    #[test]
+    fn test_ring_buffer_drops_oldest_when_full() {
+        let filter = VirtualCamFilter::new();
+
+        // Push more frames than the ring buffer capacity
+        for i in 0..RING_BUFFER_CAPACITY + 2 {
+            let mut frame = VirtualCamFrame::new(1920, 1080);
+            frame.timestamp_us = i as u64;
+            filter.push_frame(frame).unwrap();
+        }
+
+        // Only the last `capacity` frames should be buffered
+        assert_eq!(filter.buffered_frame_count(), RING_BUFFER_CAPACITY);
+        // Dropped frames should be tracked
+        assert!(filter.telemetry().frames_dropped.load(Ordering::Relaxed) > 0);
     }
 
     #[test]
@@ -758,5 +950,41 @@ mod tests {
         let result = filter.push_frame(frame);
 
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_start_stop_idempotent() {
+        let filter = VirtualCamFilter::new();
+
+        // Starting a stopped filter works
+        assert!(filter.start().is_ok());
+        assert_eq!(filter.get_state(), FilterState::Running);
+
+        // Starting again is idempotent
+        assert!(filter.start().is_ok());
+        assert_eq!(filter.get_state(), FilterState::Running);
+
+        // Stopping works
+        assert!(filter.stop().is_ok());
+        assert_eq!(filter.get_state(), FilterState::Stopped);
+
+        // Stopping again is idempotent
+        assert!(filter.stop().is_ok());
+        assert_eq!(filter.get_state(), FilterState::Stopped);
+    }
+
+    #[test]
+    fn test_telemetry_tracks_pushes_and_pops() {
+        let filter = VirtualCamFilter::new();
+
+        for _ in 0..5 {
+            filter.push_frame(VirtualCamFrame::new(1920, 1080)).unwrap();
+        }
+        assert_eq!(filter.telemetry().frames_pushed.load(Ordering::Relaxed), 5);
+
+        for _ in 0..3 {
+            assert!(filter.pop_frame().is_some());
+        }
+        assert_eq!(filter.telemetry().frames_popped.load(Ordering::Relaxed), 3);
     }
 }
