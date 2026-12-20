@@ -1,8 +1,0 @@
-; GoProCamFilter.def - Module Definition File for GoPro Virtual Camera Filter
-; Exports required for COM registration
-
-EXPORTS
-    DllGetClassObject   PRIVATE
-    DllCanUnloadNow     PRIVATE
-    DllRegisterServer  PRIVATE
-    DllUnregisterServer PRIVATE

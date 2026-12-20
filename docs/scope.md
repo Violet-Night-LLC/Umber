@@ -4,6 +4,13 @@
 
 **Document type:** Scope + task graph + per-task agent briefs, designed for **Agent Orchestration**. The "implementer" is a coding-agent harness (Claude Code / Codex / OpenCode / Hermes delegations). The human is the **operator** who approves the plan, handles a handful of gating decisions, and stages the fleet — not a coder.
 
+> **Repository status:** This is the original planning document. The Phase 0
+> T0-A/T0-B/T0-C source trees and generated artifacts have since been removed;
+> their recorded results remain in `spikes/SYNTHESIS.md`. References below to
+> adopting files from those spike directories are historical, not valid current
+> input paths. New implementation work must use the current production tree and
+> frozen contracts.
+
 ---
 
 ## 1. What changes when the builder is an agent harness

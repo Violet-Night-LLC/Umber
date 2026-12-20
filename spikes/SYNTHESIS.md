@@ -1,5 +1,9 @@
 # Phase 0 Synthesis: T0-SYN (Updated)
 
+> Historical record: the source trees and generated artifacts for T0-A, T0-B,
+> and T0-C were removed when the repository was consolidated around `ui/` and
+> `src-tauri/`. Evidence and paths below describe the original spike results.
+
 ## Three Spike Verdicts (Final)
 
 | Spike | Verdict | Evidence |

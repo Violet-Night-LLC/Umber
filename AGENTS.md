@@ -57,10 +57,7 @@ gopro-webcam-studio/
 │   │   └── exporter.md
 │   └── project.schema.json        # JSON Schema for the NLE Project type
 ├── spikes/                        # throwaway Phase 0 de-risking code
-│   ├── T0-A/
-│   ├── T0-B/
-│   ├── T0-C/
-│   └── SYNTHESIS.md
+│   └── SYNTHESIS.md               # historical verdicts; spike source removed
 ├── src-tauri/                     # Rust core
 │   ├── Cargo.toml
 │   ├── src/
@@ -130,7 +127,7 @@ GOAL (one sentence):
 
 CONTRACTS YOU MUST OBEY (read before writing code):
 - <verbatim Rust trait / JSON schema, or pointer to docs/contracts/X.md>
-- <upstream artifact path, e.g. "spikes/T0-B/src/uvc.rs">
+- <upstream artifact path, e.g. "src-tauri/src/sources/uvc.rs">
 
 INPUTS (artifacts this task reads):
 - <file paths produced by parent tasks>
