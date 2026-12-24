@@ -15,21 +15,27 @@ import { StatusBar, ConnectionState, HealthState } from "./components/StatusBar"
 import { SettingsPanel, SettingsPanelProps } from "./components/SettingsPanel";
 import { ToastContainer, Toast } from "./components/ToastContainer";
 import { canRecordPreview } from "./previewRecordability.mjs";
+import {
+  beginCountdown,
+  beginRecording,
+  COUNTDOWN_FROM,
+  createBrowserRecorder,
+  downloadWebm,
+  failRecording,
+  formatDuration,
+  initialRecordingState,
+  markStopped,
+  nextCountdownValue,
+  resetRecording,
+  withError,
+} from "./features/recording/index.ts";
+import type { BrowserRecorder, RecordingState } from "./features/recording/index.ts";
 
 import "./App.css";
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
-
-type MediaRecorderState = "idle" | "countdown" | "recording" | "paused" | "stopped";
-
-interface RecordingState {
-  state: MediaRecorderState;
-  duration: number;
-  filePath: string | null;
-  error: string | null;
-}
 
 interface GoProDetection {
   detected: boolean;
@@ -60,8 +66,7 @@ function App() {
   const previewHasFrameRef = useRef(false);
   const recordingTimerRef = useRef<number | null>(null);
   const countdownTimerRef = useRef<number | null>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const recordedChunksRef = useRef<Blob[]>([]);
+  const mediaRecorderRef = useRef<BrowserRecorder | null>(null);
   const toastIdRef = useRef(0);
 
   // State
@@ -626,14 +631,12 @@ function App() {
       countdownTimerRef.current = null;
       setCountdownValue(null);
     }
-    if (recordingState.state === "recording" || recordingState.state === "paused") {
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-        mediaRecorderRef.current.stop();
-      }
-      if (recordingTimerRef.current) {
-        clearInterval(recordingTimerRef.current);
-        recordingTimerRef.current = null;
-      }
+    if (mediaRecorderRef.current?.active) {
+      mediaRecorderRef.current.stop();
+    }
+    if (recordingTimerRef.current) {
+      clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
     }
 
     enabledSourcesRef.current.forEach((id) => disableSource(id));
@@ -656,31 +659,32 @@ function App() {
     setIsCapturing(false);
     previewHasFrameRef.current = false;
     setHasPreviewFrame(false);
-    setRecordingState({ state: "idle", duration: 0, filePath: null, error: null });
-  }, [recordingState]);
+    setRecordingState(initialRecordingState());
+  }, []);
 
   const startCountdown = useCallback(
     (onComplete: () => void) => {
-      let count = 3;
+      let count = COUNTDOWN_FROM;
       setCountdownValue(count);
-      setRecordingState((prev) => ({ ...prev, state: "countdown" }));
+      setRecordingState((prev) => beginCountdown(prev));
       const timer = window.setInterval(() => {
-        count -= 1;
-        if (count > 0) {
-          setCountdownValue(count);
-        } else {
-          clearInterval(timer);
-          countdownTimerRef.current = null;
-          setCountdownValue(null);
-          if (!previewHasFrameRef.current) {
-            const message = "The source stopped before recording could start.";
-            setRecordingState({ state: "idle", duration: 0, filePath: null, error: message });
-            showToast(message, "error");
-            return;
-          }
-          setRecordingState({ state: "recording", duration: 0, filePath: null, error: null });
-          onComplete();
+        const next = nextCountdownValue(count);
+        count = next ?? 0;
+        if (next !== null) {
+          setCountdownValue(next);
+          return;
         }
+        clearInterval(timer);
+        countdownTimerRef.current = null;
+        setCountdownValue(null);
+        if (!previewHasFrameRef.current) {
+          const message = "The source stopped before recording could start.";
+          setRecordingState((prev) => resetRecording(prev, message));
+          showToast(message, "error");
+          return;
+        }
+        setRecordingState(() => beginRecording());
+        onComplete();
       }, 1000);
       countdownTimerRef.current = timer;
     },
@@ -690,79 +694,49 @@ function App() {
   const startRecording = useCallback(() => {
     if (!canRecordPreview(isCapturing, previewHasFrameRef.current, previewCanvasRef.current)) {
       const message = "No live frame to record yet. Connect a source and wait for the preview to appear.";
-      setRecordingState((prev) => ({ ...prev, error: message }));
+      setRecordingState((prev) => withError(prev, message));
       showToast(message, "error");
       return;
     }
 
     startCountdown(() => {
-      recordedChunksRef.current = [];
       const canvas = previewCanvasRef.current;
       if (!canvas || canvas.width === 0 || canvas.height === 0) {
-        setRecordingState({ state: "idle", duration: 0, filePath: null, error: "Preview canvas is not ready." });
+        setRecordingState((prev) => resetRecording(prev, "Preview canvas is not ready."));
         showToast("Preview canvas is not ready. Reconnect the source and try again.", "error");
         return;
       }
 
       let captureStream: MediaStream | null = null;
       try {
-        const stream = canvas.captureStream(30);
-        captureStream = stream;
-        if (stream.getVideoTracks().length === 0) {
-          throw new Error("Could not capture the preview.");
-        }
-        const mimeType = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"].find(
-          (type) => MediaRecorder.isTypeSupported(type)
-        );
-        if (!mimeType) throw new Error("This WebView does not support WebM recording.");
-        const mediaRecorder = new MediaRecorder(stream, {
-          mimeType,
+        captureStream = canvas.captureStream(30);
+        const recorder = createBrowserRecorder(captureStream, {
+          onStop: (blob) => {
+            mediaRecorderRef.current = null;
+            if (recordingTimerRef.current) {
+              clearInterval(recordingTimerRef.current);
+              recordingTimerRef.current = null;
+            }
+            if (blob.size === 0) {
+              showToast("Recording produced no video data. Reconnect the source and try again.", "error");
+              setRecordingState((prev) => resetRecording(prev, "No frames were recorded."));
+              return;
+            }
+            downloadWebm(blob);
+            showToast("Recording saved to Downloads.", "success");
+            setRecordingState((prev) => resetRecording(prev));
+          },
+          onError: () => {
+            if (recordingTimerRef.current) {
+              clearInterval(recordingTimerRef.current);
+              recordingTimerRef.current = null;
+            }
+            showToast("Recording error occurred. Check console.", "error");
+            setRecordingState((prev) => failRecording(prev, "Recording failed"));
+          },
         });
-
-        mediaRecorder.ondataavailable = (event) => {
-          if (event.data.size > 0) {
-            recordedChunksRef.current.push(event.data);
-          }
-        };
-
-        mediaRecorder.onstop = () => {
-          const blob = new Blob(recordedChunksRef.current, { type: "video/webm" });
-          stream.getTracks().forEach((track) => track.stop());
-          mediaRecorderRef.current = null;
-          if (blob.size === 0) {
-            showToast("Recording produced no video data. Reconnect the source and try again.", "error");
-            setRecordingState({
-              state: "idle",
-              duration: 0,
-              filePath: null,
-              error: "No frames were recorded.",
-            });
-            return;
-          }
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement("a");
-          a.href = url;
-          a.download = `gopro-webcam-recording-${new Date().toISOString().replace(/[:.]/g, "-")}.webm`;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-          showToast("Recording saved to Downloads.", "success");
-          setRecordingState((prev) => ({ ...prev, state: "idle", duration: 0 }));
-        };
-
-        mediaRecorder.onerror = () => {
-          stream.getTracks().forEach((track) => track.stop());
-          if (recordingTimerRef.current) {
-            clearInterval(recordingTimerRef.current);
-            recordingTimerRef.current = null;
-          }
-          showToast("Recording error occurred. Check console.", "error");
-          setRecordingState((prev) => ({ ...prev, state: "idle", error: "Recording failed" }));
-        };
-
-        mediaRecorderRef.current = mediaRecorder;
-        mediaRecorder.start(1000);
+        mediaRecorderRef.current = recorder;
+        recorder.start();
 
         let duration = 0;
         recordingTimerRef.current = window.setInterval(() => {
@@ -774,28 +748,22 @@ function App() {
       } catch (err) {
         captureStream?.getTracks().forEach((track) => track.stop());
         showToast("Failed to start recording: " + String(err), "error");
-        setRecordingState({ state: "idle", duration: 0, filePath: null, error: String(err) });
+        setRecordingState((prev) => resetRecording(prev, String(err)));
       }
     });
   }, [showToast, startCountdown, isCapturing]);
 
   const stopRecording = useCallback(() => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+    if (mediaRecorderRef.current?.active) {
       mediaRecorderRef.current.stop();
     }
     if (recordingTimerRef.current) {
       clearInterval(recordingTimerRef.current);
       recordingTimerRef.current = null;
     }
-    setRecordingState((prev) => ({ ...prev, state: "stopped" }));
+    setRecordingState((prev) => markStopped(prev));
     showToast("Recording stopped! Saving file...", "info");
   }, [showToast]);
-
-  const formatDuration = (seconds: number) => {
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
-  };
 
   // ---------------------------------------------------------------------------
   // Render loop lifecycle

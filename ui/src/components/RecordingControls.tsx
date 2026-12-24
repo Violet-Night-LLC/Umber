@@ -1,5 +1,8 @@
+import { formatDuration } from "../features/recording/index.ts";
+import type { RecordingPhase } from "../features/recording/index.ts";
+
 export interface RecordingControlsProps {
-  state: "idle" | "countdown" | "recording" | "paused" | "stopped";
+  state: RecordingPhase;
   duration: number;
   canRecord: boolean;
   onRecord: () => void;
@@ -17,12 +20,6 @@ export function RecordingControls({
   countdownValue,
   error,
 }: RecordingControlsProps) {
-  const formatDuration = (seconds: number) => {
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
-  };
-
   const idleHint =
     state === "idle" && !canRecord
       ? "Connect a source and wait for the preview"
