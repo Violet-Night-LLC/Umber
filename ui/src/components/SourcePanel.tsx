@@ -11,18 +11,22 @@ export interface SourceState {
   connecting?: boolean;
   error?: string;
   position: "primary" | "secondary" | "inactive";
+  /** Per-source zoom (1 = full frame, >1 = centered crop). Tames wide-angle/fisheye edges. */
+  zoom?: number;
 }
 
 export interface SourcePanelProps {
   sources: SourceState[];
   onToggle: (sourceId: SourceType) => Promise<void>;
   onPositionChange: (sourceId: SourceType, position: "primary" | "secondary" | "inactive") => void;
+  onZoomChange: (sourceId: SourceType, zoom: number) => void;
 }
 
 export function SourcePanel({
   sources,
   onToggle,
   onPositionChange,
+  onZoomChange,
 }: SourcePanelProps) {
   const handleToggle = useCallback(
     async (sourceId: SourceType) => {
@@ -118,6 +122,26 @@ export function SourcePanel({
                 )}
                 {source.connected && (
                   <span className="connection-dot" title="Connected" aria-hidden="true" />
+                )}
+                {source.enabled && (
+                  <div className="source-zoom">
+                    <label className="source-zoom-label" htmlFor={`source-zoom-${source.id}`}>
+                      Zoom
+                    </label>
+                    <input
+                      id={`source-zoom-${source.id}`}
+                      className="source-zoom-slider"
+                      type="range"
+                      min="1"
+                      max="2.5"
+                      step="0.05"
+                      value={source.zoom ?? 1}
+                      onChange={(e) => onZoomChange(source.id, Number(e.target.value))}
+                      aria-label={`${source.name} zoom level`}
+                      title="Crop the wide-angle edges to reduce the fisheye look"
+                    />
+                    <span className="source-zoom-value">{(source.zoom ?? 1).toFixed(2)}&times;</span>
+                  </div>
                 )}
               </div>
             );

@@ -30,6 +30,7 @@ import {
   withError,
 } from "./features/recording/index.ts";
 import type { BrowserRecorder, RecordingState } from "./features/recording/index.ts";
+import { computeSourceDraw } from "./features/zoom/index.ts";
 
 import "./App.css";
 
@@ -57,6 +58,7 @@ function App() {
   const enabledSourcesRef = useRef<Set<SourceType>>(new Set());
   const sourceVideosRef = useRef<Map<SourceType, HTMLVideoElement>>(new Map());
   const sourceStreamsRef = useRef<Map<SourceType, MediaStream>>(new Map());
+  const sourceZoomRef = useRef<Record<string, number>>({});
   const mediaItemsRef = useRef<MediaItem[]>([]);
   const mediaElsRef = useRef<Map<string, HTMLImageElement | HTMLVideoElement>>(new Map());
   const frameCountRef = useRef(0);
@@ -71,12 +73,26 @@ function App() {
 
   // State
   const [sources, setSources] = useState<SourceState[]>([
-    { id: "screen", name: "Screen", enabled: false, active: false, connected: false, position: "inactive" },
-    { id: "gopro", name: "GoPro", enabled: false, active: false, connected: false, position: "inactive" },
-    { id: "generic", name: "Generic Camera", enabled: false, active: false, connected: false, position: "inactive" },
-    { id: "wifi", name: "WiFi", enabled: false, active: false, connected: false, position: "inactive" },
-    { id: "bluetooth", name: "Bluetooth", enabled: false, active: false, connected: false, position: "inactive" },
+    { id: "screen", name: "Screen", enabled: false, active: false, connected: false, position: "inactive", zoom: 1 },
+    { id: "gopro", name: "GoPro", enabled: false, active: false, connected: false, position: "inactive", zoom: 1 },
+    { id: "generic", name: "Generic Camera", enabled: false, active: false, connected: false, position: "inactive", zoom: 1 },
+    { id: "wifi", name: "WiFi", enabled: false, active: false, connected: false, position: "inactive", zoom: 1 },
+    { id: "bluetooth", name: "Bluetooth", enabled: false, active: false, connected: false, position: "inactive", zoom: 1 },
   ]);
+
+  // Mirror per-source zoom into a ref so the 30fps render loop (drawSource) can read
+  // it without re-subscribing; the slider reads from `sources` state.
+  useEffect(() => {
+    const next: Record<string, number> = {};
+    for (const source of sources) next[source.id] = source.zoom ?? 1;
+    sourceZoomRef.current = next;
+  }, [sources]);
+
+  const setSourceZoom = useCallback((sourceId: SourceType, zoom: number) => {
+    setSources((prev) =>
+      prev.map((source) => (source.id === sourceId ? { ...source, zoom } : source))
+    );
+  }, []);
 
   const [mediaItems, setMediaItems] = useState<MediaItem[]>([]);
   const [sceneLayout, setSceneLayout] = useState<SceneLayout>("single");
@@ -165,22 +181,27 @@ function App() {
         ctx.fillText(`${sourceId}: not ready`, x + w / 2, y + h / 2);
         return false;
       }
-      const srcAspect = elW / Math.max(1, elH);
-      const targetAspect = w / Math.max(1, h);
-      let drawW = w,
-        drawH = h,
-        drawX = x,
-        drawY = y;
-      if (srcAspect > targetAspect) {
-        drawH = w / srcAspect;
-        drawY = y + (h - drawH) / 2;
-      } else {
-        drawW = h * srcAspect;
-        drawX = x + (w - drawW) / 2;
-      }
       const el = vid ?? img!;
+      // Per-source zoom via the pure renderer math in features/zoom: aspect-fit into the
+      // cell, then center-crop the source (tames wide-angle/fisheye edges) at `zoom`.
+      const zoom = sourceZoomRef.current[sourceId] ?? 1;
+      const rect = computeSourceDraw(elW, elH, x, y, w, h, zoom);
       try {
-        ctx.drawImage(el, Math.round(drawX), Math.round(drawY), Math.round(drawW), Math.round(drawH));
+        if (zoom > 1.001) {
+          ctx.drawImage(
+            el,
+            rect.sx,
+            rect.sy,
+            rect.sw,
+            rect.sh,
+            Math.round(rect.dx),
+            Math.round(rect.dy),
+            Math.round(rect.dw),
+            Math.round(rect.dh)
+          );
+        } else {
+          ctx.drawImage(el, Math.round(rect.dx), Math.round(rect.dy), Math.round(rect.dw), Math.round(rect.dh));
+        }
         return true;
       } catch {
         return false;
@@ -912,6 +933,7 @@ function App() {
             sources={sources}
             onToggle={toggleSource}
             onPositionChange={setSourcePosition}
+            onZoomChange={setSourceZoom}
           />
 
           {/* Center: Preview */}
