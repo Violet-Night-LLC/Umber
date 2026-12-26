@@ -2,7 +2,7 @@
 
 <h1 align="center">Umber</h1>
 
-<h2 align="center">**Every frame, directed.**</h2>
+<h2 align="center">Every frame, directed.</h2>
 
 A camera-agnostic Windows desktop studio: live composite previews from any
 source, on-device background effects, AI clip stitching, and recordings &
