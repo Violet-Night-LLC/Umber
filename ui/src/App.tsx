@@ -31,6 +31,23 @@ import {
 } from "./features/recording/index.ts";
 import type { BrowserRecorder, RecordingState } from "./features/recording/index.ts";
 import { computeSourceDraw } from "./features/zoom/index.ts";
+import { BackgroundPanel } from "./components/BackgroundPanel";
+import { AiStitchPanel } from "./components/AiStitchPanel";
+import {
+  DEFAULT_BACKGROUND_SETTINGS,
+  backgroundAppliesTo,
+  resolveEffectiveMode,
+  type BackgroundSettings,
+} from "./features/background/index.ts";
+import {
+  extractPersonMask,
+  getSegmenter,
+  type PersonMask,
+} from "./features/background/segmenter.ts";
+import {
+  backgroundAssetReady,
+  composeSourceWithBackground,
+} from "./features/background/composite.ts";
 
 import "./App.css";
 
@@ -59,6 +76,12 @@ function App() {
   const sourceVideosRef = useRef<Map<SourceType, HTMLVideoElement>>(new Map());
   const sourceStreamsRef = useRef<Map<SourceType, MediaStream>>(new Map());
   const sourceZoomRef = useRef<Record<string, number>>({});
+  // Background replacement (person segmentation) — refs so the render loop and
+  // the segmentation interval read current values without re-subscribing.
+  const backgroundRef = useRef<BackgroundSettings>(DEFAULT_BACKGROUND_SETTINGS);
+  const bgAssetElRef = useRef<HTMLImageElement | HTMLVideoElement | null>(null);
+  const bgMaskRef = useRef<{ sourceId: string; mask: PersonMask } | null>(null);
+  const enabledCamerasRef = useRef<string[]>([]);
   const mediaItemsRef = useRef<MediaItem[]>([]);
   const mediaElsRef = useRef<Map<string, HTMLImageElement | HTMLVideoElement>>(new Map());
   const frameCountRef = useRef(0);
@@ -87,6 +110,77 @@ function App() {
     for (const source of sources) next[source.id] = source.zoom ?? 1;
     sourceZoomRef.current = next;
   }, [sources]);
+
+  // Background replacement state + plumbing.
+  const [background, setBackground] = useState<BackgroundSettings>(DEFAULT_BACKGROUND_SETTINGS);
+  const [bgAssetPath, setBgAssetPath] = useState<string | null>(null);
+
+  // Mirror background settings + eligible enabled cameras into refs for the
+  // render loop and the segmentation interval.
+  useEffect(() => {
+    backgroundRef.current = background;
+    enabledCamerasRef.current = sources
+      .filter((s) => s.enabled && backgroundAppliesTo(s.id))
+      .map((s) => s.id);
+  }, [background, sources]);
+
+  // Load/unload the background asset element when the user picks a new file.
+  useEffect(() => {
+    const prev = bgAssetElRef.current;
+    if (prev instanceof HTMLVideoElement) {
+      prev.pause();
+      prev.remove();
+    }
+    bgAssetElRef.current = null;
+    if (!bgAssetPath) return;
+    const isImage = /\.(png|jpe?g|gif|webp|bmp)$/i.test(bgAssetPath);
+    const el = loadMediaElement(convertFileSrc(bgAssetPath), isImage ? "image" : "video");
+    bgAssetElRef.current = el;
+    return () => {
+      if (el instanceof HTMLVideoElement) {
+        el.pause();
+        el.remove();
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bgAssetPath]);
+
+  // Segment the primary eligible camera ~15fps while a background effect is
+  // active; the render loop picks up the freshest mask each frame.
+  const backgroundActive =
+    background.mode !== "none" && sources.some((s) => s.enabled && backgroundAppliesTo(s.id));
+  useEffect(() => {
+    if (!backgroundActive) {
+      bgMaskRef.current = null;
+      return;
+    }
+    let cancelled = false;
+    let timer: number | null = null;
+    void (async () => {
+      const segmenter = await getSegmenter();
+      if (cancelled || !segmenter) return;
+      timer = window.setInterval(() => {
+        const sourceId = enabledCamerasRef.current[0];
+        if (!sourceId) {
+          bgMaskRef.current = null;
+          return;
+        }
+        const vid = sourceVideosRef.current.get(sourceId as SourceType);
+        if (!vid || vid.readyState < 2) return;
+        try {
+          const mask = extractPersonMask(segmenter.segmentForVideo(vid, performance.now()));
+          bgMaskRef.current = mask ? { sourceId, mask } : null;
+        } catch {
+          // Transient decode hiccup — keep the previous mask for this tick.
+        }
+      }, 66);
+    })();
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearInterval(timer);
+      bgMaskRef.current = null;
+    };
+  }, [backgroundActive]);
 
   const setSourceZoom = useCallback((sourceId: SourceType, zoom: number) => {
     setSources((prev) =>
@@ -182,6 +276,33 @@ function App() {
         return false;
       }
       const el = vid ?? img!;
+      // Background replacement (GoPro / Generic Camera): composite the segmented person
+      // over a blur/image/video/black/white backdrop. The preview canvas is what
+      // recording captures, so effects flow into saved videos automatically.
+      if (
+        vid &&
+        backgroundAppliesTo(sourceId) &&
+        resolveEffectiveMode(backgroundRef.current, bgAssetElRef.current !== null) !== "none"
+      ) {
+        const maskEntry = bgMaskRef.current;
+        const drawn = composeSourceWithBackground({
+          ctx,
+          el: vid,
+          elW,
+          elH,
+          x,
+          y,
+          w,
+          h,
+          zoom: sourceZoomRef.current[sourceId] ?? 1,
+          settings: backgroundRef.current,
+          asset: bgAssetElRef.current
+            ? { el: bgAssetElRef.current, ready: backgroundAssetReady(bgAssetElRef.current) }
+            : null,
+          mask: maskEntry && maskEntry.sourceId === sourceId ? maskEntry.mask : null,
+        });
+        if (drawn) return true;
+      }
       // Per-source zoom via the pure renderer math in features/zoom: aspect-fit into the
       // cell, then center-crop the source (tames wide-angle/fisheye edges) at `zoom`.
       const zoom = sourceZoomRef.current[sourceId] ?? 1;
@@ -943,6 +1064,13 @@ function App() {
           <div className="controls-panel">
             <LayoutSelector layout={sceneLayout} onSelect={setSceneLayout} />
             <RecordingControls {...recordingProps} />
+            <BackgroundPanel
+              settings={background}
+              onChange={setBackground}
+              assetPath={bgAssetPath}
+              onAssetChange={setBgAssetPath}
+            />
+            <AiStitchPanel onNotify={showToast} />
           </div>
 
           {/* Bottom: Media Library */}

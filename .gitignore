@@ -23,3 +23,8 @@ desktop.ini
 # Local scratch / dev-only (not for distribution)
 src-tauri/webcamtest.rs
 .cargo-home/
+
+# MediaPipe wasm loader (13.8 MB; reproducible from node_modules via the
+# `npm install` postinstall script — do not commit). The small .tflite model
+# under ui/public/mediapipe/models/ IS committed.
+ui/public/mediapipe/wasm/

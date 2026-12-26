@@ -417,8 +417,18 @@ fn push_virtual_cam_frame(frame_data: Vec<u8>, width: u32, height: u32) -> Resul
 /// local LLM agent (vision "eyes" + reasoning "director") and FFmpeg to render.
 /// Original files are never modified; a new combined file is produced at `out_path`.
 #[tauri::command]
-fn ai_stitch(files: Vec<String>, out_path: String) -> Result<editor::StitchResult, String> {
-    editor::ai_stitch(&files, &out_path).map_err(|e| e.to_string())
+async fn ai_stitch(
+    files: Vec<String>,
+    out_path: String,
+    max_clips: Option<u32>,
+) -> Result<editor::StitchResult, String> {
+    let max = max_clips.unwrap_or(8) as usize;
+    // The agent blocks on Ollama + FFmpeg for potentially minutes; run it off
+    // the main thread so the app UI stays responsive while it works.
+    tauri::async_runtime::spawn_blocking(move || editor::ai_stitch_with(&files, &out_path, max))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

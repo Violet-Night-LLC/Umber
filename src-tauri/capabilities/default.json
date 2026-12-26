@@ -6,7 +6,9 @@
   "permissions": [
     "core:default",
     "dialog:allow-open",
+    "dialog:allow-save",
     "dialog:allow-message",
-    "dialog:default"
+    "dialog:default",
+    "opener:allow-open-path"
   ]
 }

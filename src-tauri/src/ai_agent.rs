@@ -401,8 +401,21 @@ struct DirectorClip {
     duration: f64,
 }
 
+/// A clip selection directed by the director model: which clip, and which
+/// trim window (in source seconds) to keep.
+#[derive(Debug, Clone)]
+pub struct DirectedClip {
+    pub name: String,
+    pub start: f64,
+    pub duration: f64,
+}
+
 /// Build the editing prompt and ask the reasoning model for a plan.
-fn make_plan(analyses: &[ClipAnalysis]) -> Result<(String, f64)> {
+///
+/// Returns the directed clip selections (in the model's chosen order) and the
+/// one-sentence rationale. Selections are resolved against the analyses by
+/// [`plan_to_segments`]; an empty list means "fall back to the baseline".
+fn make_plan(analyses: &[ClipAnalysis], max_clips: usize) -> Result<(Vec<DirectedClip>, String)> {
     let clips: Vec<DirectorClip> = analyses
         .iter()
         .map(|a| DirectorClip {
@@ -424,7 +437,7 @@ fn make_plan(analyses: &[ClipAnalysis]) -> Result<(String, f64)> {
          Prefer clips with higher interest. Reply with ONLY JSON: \
          {{\"clips\":[{{\"name\":\"clipName\",\"start\":0,\"duration\":5}}, ...], \"rationale\":\"one sentence\"}}. \
          Clips: {}",
-        8.min(clips.len()),
+        max_clips.min(clips.len()),
         serde_json::to_string(&clips)?
     );
 
@@ -456,46 +469,132 @@ fn make_plan(analyses: &[ClipAnalysis]) -> Result<(String, f64)> {
         .unwrap_or("No rationale provided.")
         .to_string();
 
-    let mut total = 0.0_f64;
+    let mut directed = Vec::new();
     if let Some(list) = parsed.get("clips").and_then(|c| c.as_array()) {
         for item in list {
-            let dur = item.get("duration").and_then(|d| d.as_f64()).unwrap_or(5.0);
-            total += dur.max(1.0);
+            let name = item.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
+            let start = item.get("start").and_then(|d| d.as_f64()).unwrap_or(0.0).max(0.0);
+            let duration = item.get("duration").and_then(|d| d.as_f64()).unwrap_or(5.0);
+            directed.push(DirectedClip { name, start, duration });
         }
     }
-    Ok((rationale, total))
+    info!("director selected {} clip(s)", directed.len());
+    Ok((directed, rationale))
+}
+
+/// Map the director's plan onto renderable segments against the analyses.
+///
+/// Resolution rules (deterministic):
+/// - Names match case-insensitively; otherwise a unique substring match wins.
+///   Ambiguous or unknown names are skipped.
+/// - Each selection is clamped to the clip's real length: `start >= 0`,
+///   `start + duration <= duration_secs`, and `duration >= 1s`.
+/// - A source clip can be selected at most once (first pick wins).
+/// - At most `max_clips` segments are produced, in the plan's order.
+///
+/// Returns `None` when nothing usable survives, so the caller can fall back
+/// to the interest-sorted baseline.
+pub fn plan_to_segments(
+    analyses: &[ClipAnalysis],
+    plan: &[DirectedClip],
+    max_clips: usize,
+) -> Option<Vec<(usize, f64, f64)>> {
+    const MIN_SEGMENT_SECS: f64 = 1.0;
+    let mut out: Vec<(usize, f64, f64)> = Vec::new();
+    let mut used: Vec<String> = Vec::new();
+    for directed in plan {
+        if out.len() >= max_clips {
+            break;
+        }
+        let needle = directed.name.trim().to_lowercase();
+        if needle.is_empty() {
+            continue;
+        }
+        let mut candidates: Vec<usize> = analyses
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.name.to_lowercase() == needle)
+            .map(|(i, _)| i)
+            .collect();
+        if candidates.is_empty() {
+            candidates = analyses
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| {
+                    let n = a.name.to_lowercase();
+                    n.contains(&needle) || needle.contains(&n)
+                })
+                .map(|(i, _)| i)
+                .collect();
+            if candidates.len() != 1 {
+                continue;
+            }
+        }
+        let idx = candidates[0];
+        let a = &analyses[idx];
+        let path_key = a.path.to_lowercase();
+        if used.contains(&path_key) {
+            continue;
+        }
+        let max_start = (a.duration_secs - MIN_SEGMENT_SECS).max(0.0);
+        let start = directed.start.max(0.0).min(max_start);
+        let duration = directed.duration.max(MIN_SEGMENT_SECS).min(a.duration_secs - start);
+        used.push(path_key);
+        out.push((idx, start, duration));
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
 }
 
 // ---------------------------------------------------------------------------
 // Stage 4 — render: normalize + chain xfade transitions + output
 // ---------------------------------------------------------------------------
 
-/// Turn the analyses into ordered segments and render the final MP4.
+/// Turn the analyses + director plan into ordered segments and render the MP4.
+///
+/// When the director's plan resolves to usable segments (see
+/// [`plan_to_segments`]), those drive the render: clip choice, order, and trim
+/// windows come from the model. Otherwise the render falls back to the
+/// deterministic baseline: interest-descending order, midpoint windows capped
+/// at 6s.
 fn render(
     ff: &FfmpegPaths,
     analyses: &[ClipAnalysis],
+    plan: &[DirectedClip],
+    max_clips: usize,
     out_path: &str,
     width: i32,
     height: i32,
 ) -> Result<EditPlan> {
-    // Order clips by descending interest (tasteful, deterministic baseline; the
-    // LLM "director" supplies the rationale separately).
-    let mut sorted: Vec<&ClipAnalysis> = analyses.iter().collect();
-    sorted.sort_by(|a, b| b.interest.total_cmp(&a.interest));
-    if sorted.len() > 8 {
-        sorted.truncate(8);
+    if analyses.is_empty() {
+        return Err(anyhow!("render: no analyzed clips"));
     }
 
-    let seg_durs: Vec<f64> = sorted.iter().map(|a| a.duration_secs.min(6.0)).collect();
-    let seg_starts: Vec<f64> = sorted
-        .iter()
-        .zip(&seg_durs)
-        .map(|(a, d)| ((a.duration_secs - d) / 2.0).max(0.0))
-        .collect();
+    // Segments as (analysis index, trim start, duration).
+    let selected: Vec<(usize, f64, f64)> =
+        plan_to_segments(analyses, plan, max_clips).unwrap_or_else(|| {
+            let mut order: Vec<usize> = (0..analyses.len()).collect();
+            order.sort_by(|&x, &y| analyses[y].interest.total_cmp(&analyses[x].interest));
+            order.truncate(max_clips.max(1));
+            order
+                .into_iter()
+                .map(|i| {
+                    let a = &analyses[i];
+                    let d = a.duration_secs.min(6.0);
+                    (i, ((a.duration_secs - d) / 2.0).max(0.0), d)
+                })
+                .collect()
+        });
+
+    let seg_durs: Vec<f64> = selected.iter().map(|(_, _, d)| *d).collect();
+    let seg_starts: Vec<f64> = selected.iter().map(|(_, s, _)| *s).collect();
 
     // Per-segment trim/scale/crop, each emitting [vK].
     let mut filter_parts: Vec<String> = Vec::new();
-    for (i, _a) in sorted.iter().enumerate() {
+    for (i, _seg) in selected.iter().enumerate() {
         filter_parts.push(format!(
             "[{i}:v]trim=start={start:.3}:duration={dur:.3},setpts=PTS-STARTPTS,\
              scale={width}:{height}:force_original_aspect_ratio=decrease,\
@@ -534,8 +633,8 @@ fn render(
     }
 
     let mut cmd = ff.command("ffmpeg");
-    for a in sorted.iter() {
-        cmd.arg("-i").arg(&a.path);
+    for (idx, _, _) in selected.iter() {
+        cmd.arg("-i").arg(&analyses[*idx].path);
     }
     cmd.args([
         "-filter_complex",
@@ -559,7 +658,7 @@ fn render(
         out_path,
     ]);
 
-    info!("rendering {} segments -> {out_path}", sorted.len());
+    info!("rendering {} segments -> {out_path}", selected.len());
     let out = cmd.output().context("ffmpeg render failed")?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
@@ -571,15 +670,15 @@ fn render(
 
     // Combined output length = sum of segment durations minus overlapped transitions.
     let total =
-        seg_durs.iter().sum::<f64>() - TRANSITION_SECS * (sorted.len().saturating_sub(1) as f64);
+        seg_durs.iter().sum::<f64>() - TRANSITION_SECS * (selected.len().saturating_sub(1) as f64);
 
-    let segments = sorted
+    let segments = selected
         .iter()
         .enumerate()
-        .map(|(i, a)| Segment {
-            source_path: a.path.clone(),
-            trim_start: seg_starts[i],
-            duration: seg_durs[i],
+        .map(|(i, (idx, start, dur))| Segment {
+            source_path: analyses[*idx].path.clone(),
+            trim_start: *start,
+            duration: *dur,
             transition: if i == 0 {
                 "none".to_string()
             } else {
@@ -656,14 +755,17 @@ impl AiAgent for OllamaAiAgent {
             return Err(anyhow!("No valid clips to stitch."));
         }
 
-        let (rationale, _) = make_plan(&analyses).unwrap_or_else(|e| {
+        let max_clips = params.max_clips.max(1);
+        let (directed, rationale) = make_plan(&analyses, max_clips).unwrap_or_else(|e| {
             warn!("director planning failed ({e}); using interest-sorted fallback");
-            ("Auto-ordered by visual interest.".to_string(), 0.0)
+            (Vec::new(), "Auto-ordered by visual interest.".to_string())
         });
 
         let mut plan = render(
             &self.ff,
             &analyses,
+            &directed,
+            max_clips,
             &params.out_path,
             params.width as i32,
             params.height as i32,
@@ -768,6 +870,112 @@ mod tests {
         assert_eq!(p.height, 1080);
         assert_eq!(p.max_clips, 8);
         assert!(p.clip_paths.is_empty());
+    }
+
+    fn clip(name: &str, duration_secs: f64, interest: f32) -> ClipAnalysis {
+        ClipAnalysis {
+            path: format!("clips/{name}"),
+            name: name.to_string(),
+            duration_secs,
+            width: 1920,
+            height: 1080,
+            has_audio: false,
+            interest,
+            subject: "s".into(),
+            action: "a".into(),
+        }
+    }
+
+    #[test]
+    fn test_plan_to_segments_honors_plan_order_and_trims() {
+        let analyses = vec![
+            clip("a.mp4", 30.0, 9.0),
+            clip("b.mp4", 20.0, 5.0),
+            clip("c.mp4", 40.0, 7.0),
+        ];
+        let plan = vec![
+            DirectedClip { name: "c.mp4".into(), start: 10.0, duration: 5.0 },
+            DirectedClip { name: "a.mp4".into(), start: 0.0, duration: 6.0 },
+        ];
+        let segs = plan_to_segments(&analyses, &plan, 8).expect("plan should resolve");
+        assert_eq!(segs.len(), 2);
+        assert_eq!(segs[0], (2, 10.0, 5.0)); // c first, exactly as directed
+        assert_eq!(segs[1], (0, 0.0, 6.0));
+    }
+
+    #[test]
+    fn test_plan_to_segments_clamps_to_clip_length() {
+        let analyses = vec![clip("short.mp4", 4.0, 5.0)];
+        let plan = vec![DirectedClip {
+            name: "short.mp4".into(),
+            start: 100.0,
+            duration: 99.0,
+        }];
+        let segs = plan_to_segments(&analyses, &plan, 8).expect("plan should resolve");
+        let (_, start, dur) = segs[0];
+        assert!(start <= 3.0, "start must leave >=1s: {start}");
+        assert!((start + dur) <= 4.0 + 1e-9, "window exceeds clip");
+        assert!(dur >= 1.0);
+    }
+
+    #[test]
+    fn test_plan_to_segments_skips_unknown_duplicate_and_ambiguous() {
+        let analyses = vec![
+            clip("trip.mp4", 10.0, 5.0),
+            clip("trip2.mp4", 10.0, 5.0),
+            clip("solo.mp4", 10.0, 5.0),
+        ];
+        let plan = vec![
+            DirectedClip { name: "nope.mp4".into(), start: 0.0, duration: 5.0 }, // unknown
+            DirectedClip { name: "trip".into(), start: 0.0, duration: 5.0 },     // ambiguous
+            DirectedClip { name: "solo.mp4".into(), start: 0.0, duration: 5.0 },
+            DirectedClip { name: "SOLO.MP4".into(), start: 1.0, duration: 4.0 }, // duplicate
+        ];
+        let segs = plan_to_segments(&analyses, &plan, 8).expect("plan should resolve");
+        assert_eq!(segs.len(), 1);
+        assert_eq!(segs[0].0, 2); // only solo.mp4 survived
+    }
+
+    #[test]
+    fn test_plan_to_segments_substring_name_match() {
+        let analyses = vec![clip("beach_day.mp4", 12.0, 6.0)];
+        let plan = vec![DirectedClip {
+            name: "beach_day".into(), // no extension; unique substring
+            start: 2.0,
+            duration: 3.0,
+        }];
+        let segs = plan_to_segments(&analyses, &plan, 8).expect("substring should resolve");
+        assert_eq!(segs[0], (0, 2.0, 3.0));
+    }
+
+    #[test]
+    fn test_plan_to_segments_truncates_at_max_clips() {
+        let analyses = vec![
+            clip("a.mp4", 10.0, 9.0),
+            clip("b.mp4", 10.0, 8.0),
+            clip("c.mp4", 10.0, 7.0),
+        ];
+        let plan = vec![
+            DirectedClip { name: "a.mp4".into(), start: 0.0, duration: 5.0 },
+            DirectedClip { name: "b.mp4".into(), start: 0.0, duration: 5.0 },
+            DirectedClip { name: "c.mp4".into(), start: 0.0, duration: 5.0 },
+        ];
+        let segs = plan_to_segments(&analyses, &plan, 2).expect("plan should resolve");
+        assert_eq!(segs.len(), 2);
+        assert_eq!(segs[0].0, 0);
+        assert_eq!(segs[1].0, 1);
+    }
+
+    #[test]
+    fn test_plan_to_segments_empty_or_unresolvable_plan_returns_none() {
+        let analyses = vec![clip("a.mp4", 10.0, 5.0)];
+        assert!(plan_to_segments(&analyses, &[], 8).is_none());
+        let bad = vec![DirectedClip {
+            name: "zzz.mp4".into(),
+            start: 0.0,
+            duration: 5.0,
+        }];
+        assert!(plan_to_segments(&analyses, &bad, 8).is_none());
     }
 
     /// Full-pipeline smoke test: probes + (best-effort) vision + renders a stitched
