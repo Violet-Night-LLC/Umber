@@ -13,8 +13,8 @@ React/TypeScript UI). Everything runs locally — no cloud services, no accounts
 no per-minute fees. Your camera feeds, recordings, and AI processing never
 leave your machine.
 
-> **License:** Proprietary — see [`LICENSE`](LICENSE). Private, non-commercial,
-> personal use only. Commercial use requires a license from Violet Knight LLC.
+> **License:** Apache-2.0 — see [`LICENSE`](LICENSE). Free and open source;
+> commercial use is permitted. Copyright © 2026 Violet Knight LLC.
 
 ---
 
@@ -199,4 +199,4 @@ landing/            Static marketing landing page (deploy anywhere)
 
 ## License
 
-Proprietary. See [`LICENSE`](LICENSE). Copyright © 2026 Violet Knight LLC.
+Apache License 2.0 — see [`LICENSE`](LICENSE). Copyright © 2026 Violet Knight LLC. Free and open source; commercial use is permitted.
