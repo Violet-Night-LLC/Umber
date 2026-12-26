@@ -5,6 +5,10 @@ export interface SettingsPanelProps {
   onAutoReconnectChange: (checked: boolean) => void;
   isCapturing: boolean;
   onStopCapture: () => void;
+  onClose: () => void;
+  saveFolder: string | null;
+  onChooseFolder: () => void;
+  onResetFolder: () => void;
 }
 
 export function SettingsPanel({
@@ -14,25 +18,59 @@ export function SettingsPanel({
   onAutoReconnectChange,
   isCapturing,
   onStopCapture,
+  onClose,
+  saveFolder,
+  onChooseFolder,
+  onResetFolder,
 }: SettingsPanelProps) {
   return (
     <section className="panel settings-panel">
       <div className="panel-header">
         <span className="panel-title">Settings</span>
+        <button
+          type="button"
+          className="settings-close-btn"
+          onClick={onClose}
+          aria-label="Close settings"
+          title="Close (Esc)"
+        >
+          ✕
+        </button>
       </div>
       <div className="panel-body">
         <div className="settings-section">
           <div className="setting-row">
             <label>Output Resolution</label>
-            <select
-              value={outputResolution}
-              onChange={(e) => onResolutionChange(e.target.value)}
-            >
+            <select value={outputResolution} onChange={(e) => onResolutionChange(e.target.value)}>
               <option value="1920x1080">1920×1080 (Full HD)</option>
               <option value="1280x720">1280×720 (HD)</option>
               <option value="640x480">640×480 (VGA)</option>
               <option value="3840x2160">3840×2160 (4K)</option>
             </select>
+          </div>
+          <div className="setting-row">
+            <label>Save location</label>
+            <div className="save-location">
+              <span
+                className="save-location-path"
+                title={saveFolder ?? "Browser Downloads (default)"}
+              >
+                {saveFolder ?? "Downloads (default)"}
+              </span>
+              <button type="button" className="small-btn" onClick={onChooseFolder}>
+                Choose…
+              </button>
+              {saveFolder !== null && (
+                <button
+                  type="button"
+                  className="small-btn"
+                  onClick={onResetFolder}
+                  aria-label="Reset save folder to Downloads"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
           </div>
           <div className="setting-row">
             <label>Auto-reconnect</label>

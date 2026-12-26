@@ -431,12 +431,33 @@ async fn ai_stitch(
         .map_err(|e| e.to_string())
 }
 
+/// Save a captured media file (recording or still) into the user-chosen
+/// `folder` under `file_name`, returning the absolute path written.
+///
+/// The UI only calls this when a custom save folder is configured; without
+/// one it falls back to the browser download flow (Downloads folder).
+#[tauri::command]
+fn save_media_file(folder: String, file_name: String, data: Vec<u8>) -> Result<String, String> {
+    if file_name.contains('/') || file_name.contains('\\') || file_name.contains("..") {
+        return Err("Invalid file name.".to_string());
+    }
+    let dir = std::path::PathBuf::from(&folder);
+    if !dir.is_dir() {
+        return Err(format!("Save folder does not exist: {folder}"));
+    }
+    let path = dir.join(&file_name);
+    std::fs::write(&path, &data).map_err(|e| format!("Could not write file: {e}"))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
+            // Media save location
+            save_media_file,
             // Screen source commands
             receive_screen_frame,
             init_screen_source,
@@ -472,4 +493,46 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+
+#[cfg(test)]
+mod save_media_file_tests {
+    use super::save_media_file;
+
+    #[test]
+    fn writes_the_file_and_returns_its_path() {
+        let dir = std::env::temp_dir().join("studigo-save-media-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = save_media_file(
+            dir.to_string_lossy().into_owned(),
+            "unit-test.png".into(),
+            vec![137, 80, 78, 71, 13, 10],
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), vec![137, 80, 78, 71, 13, 10]);
+        std::fs::remove_file(&out).ok();
+    }
+
+    #[test]
+    fn rejects_names_that_escape_the_folder() {
+        let err = save_media_file(
+            std::env::temp_dir().to_string_lossy().into_owned(),
+            "../evil.png".into(),
+            vec![],
+        )
+        .unwrap_err();
+        assert!(err.contains("Invalid"));
+    }
+
+    #[test]
+    fn rejects_a_missing_folder() {
+        let err = save_media_file(
+            "Z:\\studigo-definitely-missing".into(),
+            "a.png".into(),
+            vec![],
+        )
+        .unwrap_err();
+        assert!(err.contains("does not exist"));
+    }
 }

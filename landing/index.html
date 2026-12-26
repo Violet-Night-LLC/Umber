@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>StudiGo — Camera-Agnostic Desktop Studio</title>
+<meta name="description" content="StudiGo: a camera-agnostic Windows desktop studio with on-device background effects, AI clip stitching, and recordings saved wherever you choose. 100% local, no cloud.">
+<style>
+  :root {
+    --bg: #0a0c10;
+    --panel: #12151c;
+    --border: #232836;
+    --text: #e8eaf0;
+    --muted: #9aa1b2;
+    --accent: #5b8cff;
+    --accent-2: #8b5bff;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    line-height: 1.6;
+  }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 0 24px; }
+  header { padding: 72px 0 48px; text-align: center; }
+  .mark {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 56px; height: 56px; border-radius: 14px;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    font-weight: 800; font-size: 22px; color: #fff; margin-bottom: 20px;
+  }
+  h1 { font-size: 44px; font-weight: 800; letter-spacing: -0.5px; }
+  h1 span { color: var(--accent); }
+  .tagline { color: var(--muted); font-size: 19px; max-width: 640px; margin: 16px auto 0; }
+  .badge-row { margin-top: 24px; display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+  .badge {
+    border: 1px solid var(--border); border-radius: 999px; padding: 6px 14px;
+    font-size: 13px; color: var(--muted); background: var(--panel);
+  }
+  .badge b { color: var(--text); font-weight: 600; }
+  section { padding: 40px 0; }
+  h2 { font-size: 26px; margin-bottom: 8px; }
+  .sub { color: var(--muted); margin-bottom: 24px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 14px; padding: 20px;
+  }
+  .card h3 { font-size: 16px; margin-bottom: 6px; }
+  .card p { color: var(--muted); font-size: 14px; }
+  .card .emoji { font-size: 22px; display: block; margin-bottom: 10px; }
+  .privacy {
+    background: linear-gradient(135deg, rgba(91,140,255,0.12), rgba(139,91,255,0.12));
+    border: 1px solid var(--border); border-radius: 14px;
+    padding: 28px; text-align: center;
+  }
+  .privacy h2 { margin-bottom: 10px; }
+  .privacy p { color: var(--muted); max-width: 620px; margin: 0 auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; }
+  code {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 6px; padding: 2px 6px; font-size: 13px;
+  }
+  pre {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 16px; overflow-x: auto;
+    font-size: 13px; line-height: 1.5;
+  }
+  footer {
+    border-top: 1px solid var(--border); margin-top: 40px;
+    padding: 28px 0 40px; text-align: center; color: var(--muted); font-size: 13px;
+  }
+</style>
+</head>
+<body>
+<header class="wrap">
+  <div class="mark">SG</div>
+  <h1>Studi<span>Go</span></h1>
+  <p class="tagline">
+    A camera-agnostic Windows desktop studio: live composite previews from any
+    source, on-device background effects, AI clip stitching — and recordings
+    &amp; stills saved wherever you choose.
+  </p>
+  <div class="badge-row">
+    <span class="badge"><b>100% local</b> — no cloud, no accounts</span>
+    <span class="badge"><b>No fees</b> — no per-minute charges</span>
+    <span class="badge"><b>Windows</b> — Tauri 2 + WebView2</span>
+  </div>
+</header>
+
+<section class="wrap">
+  <h2>Sources &amp; layout</h2>
+  <p class="sub">Mix camera feeds, screens, and media into one live preview.</p>
+  <div class="grid">
+    <div class="card"><span class="emoji">🎥</span><h3>Camera-agnostic sources</h3>
+      <p>Screen, Generic Camera, GoPro (via Webcam Utility), plus WiFi and Bluetooth slots. Any window or display can become a source.</p></div>
+    <div class="card"><span class="emoji">🧩</span><h3>Multi-source compositing</h3>
+      <p>Single, Picture-in-Picture, side-by-side, and 2×2 grid layouts with a local media library for images and videos.</p></div>
+    <div class="card"><span class="emoji">🔍</span><h3>Per-source zoom &amp; crop</h3>
+      <p>Correct fisheye distortion or frame in on any source — 1.0× to 2.5× in 0.05 steps — without touching camera-side menus.</p></div>
+  </div>
+</section>
+
+<section class="wrap">
+  <h2>On-device AI</h2>
+  <p class="sub">Smart features that never leave your machine.</p>
+  <div class="grid">
+    <div class="card"><span class="emoji">🌫️</span><h3>Background replacement</h3>
+      <p>Blur, black, white, or swap in an image or video background. Person segmentation runs on-device with MediaPipe — the model ships inside the app.</p></div>
+    <div class="card"><span class="emoji">🎬</span><h3>AI clip stitching</h3>
+      <p>Give local vision models (via Ollama) your clips and a direction; they select and order segments and ffmpeg cuts the highlight reel.</p></div>
+    <div class="card"><span class="emoji">🔒</span><h3>Private by design</h3>
+      <p>No frames, clips, or prompts are uploaded anywhere. All processing is local; the AI features are optional and work offline once models are installed.</p></div>
+  </div>
+</section>
+
+<section class="wrap">
+  <h2>Capture</h2>
+  <p class="sub">Record and grab frames on your terms.</p>
+  <div class="grid">
+    <div class="card"><span class="emoji">⏺️</span><h3>Composite recording</h3>
+      <p>Video-only WebM with a 3-second countdown, REC indicator, and duration timer. <code>Shift+R</code> to start, <code>Ctrl+R</code> to toggle.</p></div>
+    <div class="card"><span class="emoji">📸</span><h3>Still capture</h3>
+      <p>Grab the current preview frame as a full-resolution PNG — zoom and background effects baked in.</p></div>
+    <div class="card"><span class="emoji">📁</span><h3>Your save folder</h3>
+      <p>Recordings and stills default to Downloads, or point them at any folder in Settings. The choice persists between sessions.</p></div>
+  </div>
+</section>
+
+<section class="wrap">
+  <div class="privacy">
+    <h2>Everything stays local</h2>
+    <p>
+      StudiGo is a self-contained desktop application: Rust core, React UI,
+      bundled segmentation model, optional local Ollama models. No vendor
+      lock-in, no telemetry-driven fees, no data leaving your machine.
+    </p>
+  </div>
+</section>
+
+<section class="wrap">
+  <h2>Get it running</h2>
+  <p class="sub">From source or installer.</p>
+  <pre># development
+cd ui &amp;&amp; npm ci &amp;&amp; cd ..
+.\run-dev.bat
+
+# distribution (NSIS installer)
+cd ui &amp;&amp; npm ci &amp;&amp; cd ..
+set "CARGO_HOME=%CD%\.cargo-home"
+cd src-tauri &amp;&amp; cargo tauri build</pre>
+  <table>
+    <tr><th>Layer</th><th>Technology</th></tr>
+    <tr><td>Shell</td><td>Tauri 2 (WebView2)</td></tr>
+    <tr><td>Core</td><td>Rust (tokio, rusb, nokhwa/MSMF)</td></tr>
+    <tr><td>UI</td><td>React 19 + TypeScript + Vite</td></tr>
+    <tr><td>Segmentation</td><td>MediaPipe tasks-vision (bundled)</td></tr>
+    <tr><td>AI stitch</td><td>Ollama local vision models (optional)</td></tr>
+    <tr><td>Recording</td><td>WebView2 canvas capture → WebM</td></tr>
+  </table>
+</section>
+
+<footer class="wrap">
+  <p>StudiGo — Violet Knight LLC. Proprietary; private, non-commercial, personal use only.
+  Commercial use requires a license. See the repository <code>LICENSE</code>.</p>
+</footer>
+</body>
+</html>

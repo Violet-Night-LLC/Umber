@@ -7,7 +7,7 @@
  */
 
 import { chooseRecordingMimeType } from "./mime.ts";
-import { stillFileName } from "./still.ts";
+import { recordingFileName, stillFileName } from "./file-names.ts";
 
 export interface BrowserRecorderHandlers {
   /** Called once when recording stops, with the assembled WebM blob. */
@@ -85,10 +85,7 @@ function downloadBlob(blob: Blob, fileName: string): void {
 
 /** Save a recorded blob through the browser download flow (Downloads folder). */
 export function downloadWebm(blob: Blob): void {
-  downloadBlob(
-    blob,
-    `gopro-webcam-recording-${new Date().toISOString().replace(/[:.]/g, "-")}.webm`
-  );
+  downloadBlob(blob, recordingFileName(new Date()));
 }
 
 /** Save a captured still (PNG) through the browser download flow. */

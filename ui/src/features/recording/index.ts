@@ -20,7 +20,7 @@ export {
 
 export { WEBM_MIME_CANDIDATES, chooseRecordingMimeType } from "./mime.ts";
 
-export { stillFileName } from "./still.ts";
+export { recordingFileName, stillFileName } from "./file-names.ts";
 
 export type { BrowserRecorder, BrowserRecorderHandlers } from "./browser-recording.ts";
 export { createBrowserRecorder, downloadStill, downloadWebm } from "./browser-recording.ts";

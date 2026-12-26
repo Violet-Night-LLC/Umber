@@ -27,10 +27,13 @@ import {
   initialRecordingState,
   markStopped,
   nextCountdownValue,
+  recordingFileName,
   resetRecording,
+  stillFileName,
   withError,
 } from "./features/recording/index.ts";
 import type { BrowserRecorder, RecordingState } from "./features/recording/index.ts";
+import { loadSaveFolder, planMediaSave, saveSaveFolder } from "./features/storage/index.ts";
 import { computeSourceDraw } from "./features/zoom/index.ts";
 import { BackgroundPanel } from "./components/BackgroundPanel";
 import { AiStitchPanel } from "./components/AiStitchPanel";
@@ -225,6 +228,9 @@ function App() {
   const [countdownValue, setCountdownValue] = useState<number | null>(null);
   const [isPreviewMaximized, setIsPreviewMaximized] = useState<boolean>(false);
   const [showSettings, setShowSettings] = useState<boolean>(false);
+  const [saveFolder, setSaveFolder] = useState<string | null>(() =>
+    loadSaveFolder(window.localStorage)
+  );
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   // ---------------------------------------------------------------------------
@@ -852,6 +858,29 @@ function App() {
     [showToast]
   );
 
+  const saveCapturedFile = useCallback(
+    async (blob: Blob, fileName: string, downloadFallback: (b: Blob) => void) => {
+      const plan = planMediaSave(saveFolder);
+      if (plan.mode === "invoke") {
+        try {
+          const bytes = new Uint8Array(await blob.arrayBuffer());
+          await invoke<string>("save_media_file", {
+            folder: plan.folder,
+            file_name: fileName,
+            data: bytes,
+          });
+          showToast(`Saved to ${plan.folder}`, "success");
+        } catch (err) {
+          showToast("Could not save to the chosen folder: " + String(err), "error");
+        }
+      } else {
+        downloadFallback(blob);
+        showToast("Saved to Downloads.", "success");
+      }
+    },
+    [saveFolder, showToast]
+  );
+
   const startRecording = useCallback(() => {
     if (!canRecordPreview(isCapturing, previewHasFrameRef.current, previewCanvasRef.current)) {
       const message = "No live frame to record yet. Connect a source and wait for the preview to appear.";
@@ -883,8 +912,7 @@ function App() {
               setRecordingState((prev) => resetRecording(prev, "No frames were recorded."));
               return;
             }
-            downloadWebm(blob);
-            showToast("Recording saved to Downloads.", "success");
+            void saveCapturedFile(blob, recordingFileName(new Date()), downloadWebm);
             setRecordingState((prev) => resetRecording(prev));
           },
           onError: () => {
@@ -912,7 +940,7 @@ function App() {
         setRecordingState((prev) => resetRecording(prev, String(err)));
       }
     });
-  }, [showToast, startCountdown, isCapturing]);
+  }, [showToast, startCountdown, isCapturing, saveCapturedFile]);
 
   const stopRecording = useCallback(() => {
     if (mediaRecorderRef.current?.active) {
@@ -957,7 +985,10 @@ function App() {
         e.preventDefault();
         setIsPreviewMaximized((prev) => !prev);
       }
-      if (e.key === "Escape") setIsPreviewMaximized(false);
+      if (e.key === "Escape") {
+        if (showSettings) setShowSettings(false);
+        else setIsPreviewMaximized(false);
+      }
       if ((e.key === "R" && e.shiftKey) || (e.key === "r" && e.ctrlKey)) {
         if (isCapturing && recordingState.state === "idle") startRecording();
       }
@@ -965,7 +996,7 @@ function App() {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isCapturing, recordingState, startRecording]);
+  }, [isCapturing, recordingState, startRecording, showSettings]);
 
   // ---------------------------------------------------------------------------
   // Cleanup
@@ -993,6 +1024,28 @@ function App() {
   // Render
   // ---------------------------------------------------------------------------
 
+  const chooseSaveFolder = useCallback(async () => {
+    try {
+      const picked = await open({
+        directory: true,
+        title: "Choose where recordings and stills are saved",
+      });
+      if (typeof picked === "string" && picked.trim().length > 0) {
+        setSaveFolder(picked);
+        saveSaveFolder(window.localStorage, picked);
+        showToast("Save folder updated.", "success");
+      }
+    } catch (err) {
+      showToast("Could not open the folder picker: " + String(err), "error");
+    }
+  }, [showToast]);
+
+  const resetSaveFolder = useCallback(() => {
+    setSaveFolder(null);
+    saveSaveFolder(window.localStorage, null);
+    showToast("Save folder reset to Downloads.", "success");
+  }, [showToast]);
+
   const settingsProps: SettingsPanelProps = {
     outputResolution: resolution,
     onResolutionChange: (value) => {
@@ -1002,6 +1055,10 @@ function App() {
     onAutoReconnectChange: setAutoReconnect,
     isCapturing,
     onStopCapture: stopCapture,
+    onClose: () => setShowSettings(false),
+    saveFolder,
+    onChooseFolder: chooseSaveFolder,
+    onResetFolder: resetSaveFolder,
   };
 
   const captureStill = useCallback(() => {
@@ -1016,8 +1073,7 @@ function App() {
           showToast("Could not capture the preview frame.", "error");
           return;
         }
-        downloadStill(blob);
-        showToast("Still saved to Downloads.", "success");
+        void saveCapturedFile(blob, stillFileName(new Date()), downloadStill);
       }, "image/png");
     } catch {
       // A tainted canvas (cross-origin image/video background) refuses toBlob.
@@ -1026,7 +1082,7 @@ function App() {
         "error"
       );
     }
-  }, [showToast]);
+  }, [saveCapturedFile, showToast]);
 
   const recordingProps: RecordingControlsProps = {
     state: recordingState.state,
@@ -1075,7 +1131,7 @@ function App() {
         <div className="brand">
           <div className="brand-mark">SG</div>
           <div className="brand-text">
-            GoPro <strong>Webcam Studio</strong>
+            <strong>Webcam Studio</strong>
           </div>
         </div>
         <div className="header-actions">
@@ -1140,7 +1196,11 @@ function App() {
 
       {/* Settings (overlay panel) */}
       {showSettings && (
-        <section className="panel settings-overlay" style={{ position: "fixed", inset: 0, zIndex: 400, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(0,0,0,0.6)" }}>
+        <section className="panel settings-overlay" style={{ position: "fixed", inset: 0, zIndex: 400, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(0,0,0,0.6)" }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowSettings(false);
+          }}
+        >
           <SettingsPanel {...settingsProps} onStopCapture={stopCapture} isCapturing={isCapturing} />
         </section>
       )}

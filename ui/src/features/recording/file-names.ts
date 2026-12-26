@@ -1,5 +1,5 @@
 /**
- * Pure helpers for capturing a still image from the preview canvas.
+ * Pure filename helpers for captured media files.
  * The DOM side (blob download) lives in browser-recording.ts.
  */
 
@@ -12,4 +12,13 @@
 export function stillFileName(now: Date): string {
   const iso = now.toISOString().replace(/[:.]/g, "-");
   return `studi-go-still-${iso}.png`;
+}
+
+/**
+ * Build the download filename for a recording finished at `now`.
+ * Camera-agnostic prefix; colons/dots replaced for Windows.
+ */
+export function recordingFileName(now: Date): string {
+  const iso = now.toISOString().replace(/[:.]/g, "-");
+  return `studi-go-recording-${iso}.webm`;
 }

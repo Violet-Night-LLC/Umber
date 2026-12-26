@@ -11,6 +11,7 @@ import {
   initialRecordingState,
   markStopped,
   nextCountdownValue,
+  recordingFileName,
   resetRecording,
   stillFileName,
   withError,
@@ -96,4 +97,8 @@ test("stillFileName builds a Windows-safe PNG name", () => {
   const name = stillFileName(new Date("2026-12-25T21:30:45.123Z"));
   assert.equal(name, "studi-go-still-2026-12-25T21-30-45-123Z.png");
   assert.ok(!/[.:]/.test(name.slice(0, -4)), "filename must avoid : and . on Windows");
+});
+test("recordingFileName builds a Windows-safe WebM name", () => {
+  const name = recordingFileName(new Date("2026-12-25T21:30:45.123Z"));
+  assert.equal(name, "studi-go-recording-2026-12-25T21-30-45-123Z.webm");
 });
