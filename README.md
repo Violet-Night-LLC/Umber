@@ -1,10 +1,14 @@
-# StudiGo
+<p align="left"><img src="ui/public/umber-logo.svg" width="80" alt="Umber"></p>
 
-**A camera-agnostic Windows desktop studio: live composite previews from any
+# Umber
+
+**Every frame, directed.**
+
+A camera-agnostic Windows desktop studio: live composite previews from any
 source, on-device background effects, AI clip stitching, and recordings &
-stills saved wherever you choose.**
+stills saved wherever you choose.
 
-StudiGo is a [Tauri 2](https://tauri.app) desktop application (Rust core +
+Umber is a [Tauri 2](https://tauri.app) desktop application (Rust core +
 React/TypeScript UI). Everything runs locally — no cloud services, no accounts,
 no per-minute fees. Your camera feeds, recordings, and AI processing never
 leave your machine.
@@ -51,7 +55,7 @@ leave your machine.
 - **Settings** — output resolution, save location, and auto-reconnect; close
   with ✕, `Esc`, a backdrop click, or the gear button.
 
-**Not available yet:** StudiGo does not currently expose a DirectShow virtual
+**Not available yet:** Umber does not currently expose a DirectShow virtual
 camera to Zoom/Teams/OBS (see [`VIRTUAL_CAMERA.md`](VIRTUAL_CAMERA.md)).
 
 ---
@@ -127,6 +131,7 @@ ui/                 React + TypeScript frontend
   src/App.tsx         Main app: sources, media library, composite, recording
   src/features/       Pure logic: recording, zoom, background, storage
   src/components/     Panels: recording, background, AI stitch, settings
+  public/             Static assets (umber-logo.svg)
   tests/              node --test suites (pure logic, no DOM)
 docs/               Scoping + architecture docs
 landing/            Static marketing landing page (deploy anywhere)
@@ -185,6 +190,7 @@ landing/            Static marketing landing page (deploy anywhere)
 - [x] AI clip stitching with local vision models (Ollama)
 - [x] Per-source zoom/crop (fisheye correction)
 - [x] Still capture + configurable save folder
+- [x] Brand identity — Umber (cinematic-warm, viewfinder + play mark)
 - [ ] Native UVC capture pipeline and explicit camera-device picker
 - [ ] DirectShow virtual camera registration (Zoom/Teams/OBS)
 - [ ] NLE timeline for editing recorded/imported clips

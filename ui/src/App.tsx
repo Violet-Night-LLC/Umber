@@ -394,7 +394,7 @@ function App() {
         ctx.fillStyle = "#000";
         ctx.fillRect(pipX - 2, pipY - 2, pipW + 4, pipH + 4);
         drewFrame = drawSource(ctx, secondary, pipX, pipY, pipW, pipH) || drewFrame;
-        ctx.strokeStyle = "#00ff88";
+        ctx.strokeStyle = "#ffa502";
         ctx.lineWidth = 2;
         ctx.strokeRect(pipX, pipY, pipW, pipH);
       }
@@ -402,7 +402,7 @@ function App() {
       const halfW = canvasW / 2;
       if (drawables[0]) drewFrame = drawSource(ctx, drawables[0], 0, 0, halfW, canvasH);
       if (drawables[1]) drewFrame = drawSource(ctx, drawables[1], halfW, 0, halfW, canvasH) || drewFrame;
-      ctx.strokeStyle = "#00ff88";
+      ctx.strokeStyle = "#ffa502";
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(halfW, 0);
@@ -1129,9 +1129,21 @@ function App() {
 
       <header className="app-header">
         <div className="brand">
-          <div className="brand-mark">SG</div>
+          <div className="brand-mark" aria-hidden="true">
+            <svg width="30" height="30" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <rect x="0" y="0" width="1024" height="1024" rx="224" fill="#1a1512"/>
+              <rect x="10" y="10" width="1004" height="1004" rx="214" fill="none" stroke="#33291f" stroke-width="14"/>
+              <g stroke="#ffa502" stroke-width="46" stroke-linecap="round" stroke-linejoin="round" fill="none">
+                <path d="M180 330 V180 H330"/>
+                <path d="M694 180 H844 V330"/>
+                <path d="M844 694 V844 H694"/>
+                <path d="M330 844 H180 V694"/>
+              </g>
+              <path d="M420 360 L690 512 L420 664 Z" fill="#2dd4bf" stroke="#2dd4bf" stroke-width="32" stroke-linejoin="round"/>
+            </svg>
+          </div>
           <div className="brand-text">
-            <strong>Webcam Studio</strong>
+            <strong>Umber</strong>
           </div>
         </div>
         <div className="header-actions">

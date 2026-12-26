@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "StudiGo",
+  "productName": "Umber",
   "version": "0.1.0",
   "identifier": "com.violetknight.studigo",
   "build": {
@@ -20,7 +20,7 @@
   "app": {
     "windows": [
       {
-        "title": "StudiGo",
+        "title": "Umber",
         "width": 1280,
         "height": 720,
         "resizable": true,
@@ -39,8 +39,8 @@
     "active": true,
     "targets": ["nsis"],
     "category": "Video",
-    "shortDescription": "Creator-grade GoPro webcam studio",
-    "longDescription": "Turn a GoPro into a webcam, composite it with your screen and media, and record — all in one app.",
+    "shortDescription": "A warm, local webcam studio — every frame, directed.",
+    "longDescription": "Umber composes your GoPro, webcam, and screen into one studio feed — zoom and crop, replace backgrounds, stitch AI clips, and record, entirely offline on your machine.",
     "icon": [
       "icons/icon.ico"
     ],
