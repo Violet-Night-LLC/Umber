@@ -17,6 +17,7 @@ interface BackgroundPanelProps {
   onChange: (settings: BackgroundSettings) => void;
   assetPath: string | null;
   onAssetChange: (path: string | null) => void;
+  assetError?: string | null;
 }
 
 const MODES: BackgroundMode[] = ["none", "blur", "image", "video", "black", "white"];
@@ -33,6 +34,7 @@ export function BackgroundPanel({
   onChange,
   assetPath,
   onAssetChange,
+  assetError,
 }: BackgroundPanelProps) {
   const [segStatus, setSegStatus] = useState<SegmenterStatus>("idle");
   useEffect(() => onSegmenterStatusChange(setSegStatus), []);
@@ -125,6 +127,12 @@ export function BackgroundPanel({
               </>
             )}
           </div>
+        )}
+
+        {assetError && (
+          <p className="bg-note error" role="alert">
+            ✕ {assetError}
+          </p>
         )}
 
         <p className="bg-note">

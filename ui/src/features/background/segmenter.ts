@@ -51,8 +51,8 @@ async function createSegmenter(): Promise<ImageSegmenter> {
     ({
       baseOptions: { modelAssetPath: MODEL_PATH, delegate },
       runningMode: "VIDEO" as const,
-      outputCategoryMask: true,
-      outputConfidenceMasks: false,
+      outputCategoryMask: false,
+      outputConfidenceMasks: true,
     }) as const;
   try {
     return await ImageSegmenter.createFromOptions(vision, options("GPU"));
@@ -102,12 +102,15 @@ export interface PersonMask {
 /**
  * Convert a segmentation result into a reusable person mask canvas.
  *
- * The selfie segmenter's category mask uses index 0 = background, 1 = person;
- * anything else is treated as background. Returns null when no category mask
+ * Uses confidenceMasks[0] — the foreground (person) confidence in 0..1 — the
+ * documented, delegate-stable signal for the selfie segmenter. The category
+ * mask is deliberately NOT used: it encodes 0 = person and 255 = background
+ * (google-ai-edge/mediapipe#6435), so thresholding it selects the background
+ * and swaps every effect onto the face. Returns null when no confidence mask
  * is present (segmenter misconfigured or frame skipped).
  */
 export function extractPersonMask(result: ImageSegmenterResult): PersonMask | null {
-  const mask = result.categoryMask;
+  const mask = result.confidenceMasks?.[0];
   if (!mask) return null;
   const w = mask.width;
   const h = mask.height;

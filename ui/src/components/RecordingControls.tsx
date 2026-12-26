@@ -7,6 +7,7 @@ export interface RecordingControlsProps {
   canRecord: boolean;
   onRecord: () => void;
   onStop: () => void;
+  onCaptureStill: () => void;
   countdownValue: number | null;
   error: string | null;
 }
@@ -17,6 +18,7 @@ export function RecordingControls({
   canRecord,
   onRecord,
   onStop,
+  onCaptureStill,
   countdownValue,
   error,
 }: RecordingControlsProps) {
@@ -81,6 +83,16 @@ export function RecordingControls({
               Record Again
             </button>
           )}
+          <button
+            type="button"
+            className="still-btn"
+            onClick={onCaptureStill}
+            disabled={!canRecord}
+            aria-label={!canRecord ? "Wait for a live preview" : "Capture still image"}
+          >
+            <span className="still-icon" aria-hidden="true">📸</span>
+            Capture still
+          </button>
         </div>
 
         <div className={["recording-duration", state === "recording" ? "recording" : ""].filter(Boolean).join(" ")}>

@@ -20,6 +20,7 @@ import {
   beginRecording,
   COUNTDOWN_FROM,
   createBrowserRecorder,
+  downloadStill,
   downloadWebm,
   failRecording,
   formatDuration,
@@ -114,6 +115,7 @@ function App() {
   // Background replacement state + plumbing.
   const [background, setBackground] = useState<BackgroundSettings>(DEFAULT_BACKGROUND_SETTINGS);
   const [bgAssetPath, setBgAssetPath] = useState<string | null>(null);
+  const [bgAssetErr, setBgAssetErr] = useState<string | null>(null);
 
   // Mirror background settings + eligible enabled cameras into refs for the
   // render loop and the segmentation interval.
@@ -132,11 +134,28 @@ function App() {
       prev.remove();
     }
     bgAssetElRef.current = null;
-    if (!bgAssetPath) return;
+    if (!bgAssetPath) {
+      setBgAssetErr(null);
+      return;
+    }
     const isImage = /\.(png|jpe?g|gif|webp|bmp)$/i.test(bgAssetPath);
     const el = loadMediaElement(convertFileSrc(bgAssetPath), isImage ? "image" : "video");
+    const failName = bgAssetPath.split(/[\\/]/).pop() ?? bgAssetPath;
+    const onError = () => {
+      console.error("[background] asset failed to load:", bgAssetPath);
+      setBgAssetErr(
+        `could not load "${failName}" — unsupported format for the WebView or unreadable file`
+      );
+    };
+    const onOk = () => setBgAssetErr(null);
+    el.addEventListener("error", onError, { once: true });
+    el.addEventListener("load", onOk, { once: true });
+    el.addEventListener("loadeddata", onOk, { once: true });
     bgAssetElRef.current = el;
     return () => {
+      el.removeEventListener("error", onError);
+      el.removeEventListener("load", onOk);
+      el.removeEventListener("loadeddata", onOk);
       if (el instanceof HTMLVideoElement) {
         el.pause();
         el.remove();
@@ -985,6 +1004,30 @@ function App() {
     onStopCapture: stopCapture,
   };
 
+  const captureStill = useCallback(() => {
+    const canvas = previewCanvasRef.current;
+    if (!canvas || canvas.width === 0) {
+      showToast("No preview frame to capture yet.", "error");
+      return;
+    }
+    try {
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          showToast("Could not capture the preview frame.", "error");
+          return;
+        }
+        downloadStill(blob);
+        showToast("Still saved to Downloads.", "success");
+      }, "image/png");
+    } catch {
+      // A tainted canvas (cross-origin image/video background) refuses toBlob.
+      showToast(
+        "Cannot capture while an image/video background is active — the preview canvas is cross-origin. Switch to None/Blur/Black/White and retry.",
+        "error"
+      );
+    }
+  }, [showToast]);
+
   const recordingProps: RecordingControlsProps = {
     state: recordingState.state,
     duration: recordingState.duration,
@@ -993,6 +1036,7 @@ function App() {
     onStop: stopRecording,
     countdownValue,
     error: recordingState.error,
+    onCaptureStill: captureStill,
   };
 
   const previewProps: PreviewPanelProps = {
@@ -1069,6 +1113,7 @@ function App() {
               onChange={setBackground}
               assetPath={bgAssetPath}
               onAssetChange={setBgAssetPath}
+              assetError={bgAssetErr}
             />
             <AiStitchPanel onNotify={showToast} />
           </div>

@@ -12,6 +12,7 @@ import {
   markStopped,
   nextCountdownValue,
   resetRecording,
+  stillFileName,
   withError,
 } from "../src/features/recording/index.ts";
 
@@ -89,4 +90,10 @@ test("chooseRecordingMimeType prefers vp9 and falls back through the candidate l
   );
   assert.equal(chooseRecordingMimeType((type) => type === "video/webm"), "video/webm");
   assert.equal(chooseRecordingMimeType(() => false), null);
+});
+
+test("stillFileName builds a Windows-safe PNG name", () => {
+  const name = stillFileName(new Date("2026-12-25T21:30:45.123Z"));
+  assert.equal(name, "studi-go-still-2026-12-25T21-30-45-123Z.png");
+  assert.ok(!/[.:]/.test(name.slice(0, -4)), "filename must avoid : and . on Windows");
 });
