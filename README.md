@@ -1,8 +1,8 @@
 <p align="center"><img src="ui/public/umber-logo.svg" width="80" alt="Umber"></p>
 
-<p align="center">Umber</p>
+<h1 align="center">Umber</h1>
 
-**Every frame, directed.**
+<h2 align="center">**Every frame, directed.**</h2>
 
 A camera-agnostic Windows desktop studio: live composite previews from any
 source, on-device background effects, AI clip stitching, and recordings &
