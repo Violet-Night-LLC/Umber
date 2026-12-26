@@ -1,6 +1,6 @@
 <p align="center"><img src="ui/public/umber-logo.svg" width="80" alt="Umber"></p>
 
-# Umber
+<p align="center"># Umber</p>
 
 **Every frame, directed.**
 
