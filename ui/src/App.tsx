@@ -39,6 +39,7 @@ import { BackgroundPanel } from "./components/BackgroundPanel";
 import { FramingPanel } from "./components/FramingPanel";
 import { AiHighlightsPanel } from "./components/AiHighlightsPanel";
 import { CompanionPanel } from "./components/CompanionPanel";
+import { TranscriptionPanel } from "./components/TranscriptionPanel";
 import {
   DEFAULT_BACKGROUND_SETTINGS,
   backgroundAppliesTo,
@@ -1298,6 +1299,7 @@ function App() {
             <FramingPanel settings={framing} onChange={setFraming} />
             <AiHighlightsPanel onNotify={showToast} />
             <CompanionPanel onNotify={showToast} captureFrame={captureFrame} />
+            <TranscriptionPanel onNotify={showToast} />
           </div>
 
           {/* Bottom: Media Library */}

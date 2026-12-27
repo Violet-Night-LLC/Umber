@@ -1996,6 +1996,32 @@ body {
   cursor: default;
 }
 
+/* ---------- Transcription ---------- */
+.transcription-selected {
+  border-color: var(--accent-neon);
+}
+
+.transcription-text {
+  font-size: 0.76rem;
+  line-height: 1.5;
+  color: var(--text-primary);
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px;
+  max-height: 160px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.transcription-srt-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
 /* Still capture button (Recording panel) */
 .still-btn {
   display: flex;

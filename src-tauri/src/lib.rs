@@ -2,6 +2,7 @@
 
 pub mod ai_agent;
 pub mod companion;
+pub mod transcription;
 pub mod compositor;
 pub mod editor;
 pub mod frame;
@@ -557,6 +558,26 @@ async fn ai_companion(message: String, image_base64: Option<String>) -> Result<S
     .map_err(|e| e.to_string())?
 }
 
+/// Transcribe a recording through the local Python sidecar (faster-whisper):
+/// returns the transcript and writes an .srt. Runs off the main thread —
+/// transcription can take a while, especially on first model load.
+#[tauri::command]
+async fn transcribe_media(
+    media_path: String,
+    out_srt: String,
+    model: Option<String>,
+) -> Result<transcription::TranscribeResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        transcription::run_transcription(
+            &media_path,
+            &out_srt,
+            model.as_deref().unwrap_or("base"),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -601,6 +622,8 @@ pub fn run() {
             list_recent_clips,
             // AI Companion (conversation + on-demand camera vision)
             ai_companion,
+            // Local transcription + captions (Python sidecar)
+            transcribe_media,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
