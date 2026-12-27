@@ -38,6 +38,7 @@ import { computeFitRect, computeZoomCrop, type SourceCrop } from "./features/zoo
 import { BackgroundPanel } from "./components/BackgroundPanel";
 import { FramingPanel } from "./components/FramingPanel";
 import { AiHighlightsPanel } from "./components/AiHighlightsPanel";
+import { CompanionPanel } from "./components/CompanionPanel";
 import {
   DEFAULT_BACKGROUND_SETTINGS,
   backgroundAppliesTo,
@@ -89,6 +90,18 @@ function App() {
   // Refs for the render loop and media elements
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const enabledSourcesRef = useRef<Set<SourceType>>(new Set());
+
+  // Grab the current composited preview frame as a base64 JPEG for the AI
+  // Companion's on-demand "eyes". Returns null when the canvas isn't ready.
+  const captureFrame = useCallback((): string | null => {
+    const canvas = previewCanvasRef.current;
+    if (!canvas || canvas.width === 0 || canvas.height === 0) return null;
+    try {
+      return canvas.toDataURL("image/jpeg", 0.7).split(",")[1] ?? null;
+    } catch {
+      return null;
+    }
+  }, []);
   const sourceVideosRef = useRef<Map<SourceType, HTMLVideoElement>>(new Map());
   const sourceStreamsRef = useRef<Map<SourceType, MediaStream>>(new Map());
   const sourceZoomRef = useRef<Record<string, number>>({});
@@ -1284,6 +1297,7 @@ function App() {
             />
             <FramingPanel settings={framing} onChange={setFraming} />
             <AiHighlightsPanel onNotify={showToast} />
+            <CompanionPanel onNotify={showToast} captureFrame={captureFrame} />
           </div>
 
           {/* Bottom: Media Library */}

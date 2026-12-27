@@ -1885,6 +1885,117 @@ body {
   line-height: 1.45;
 }
 
+/* ---------- AI Companion ---------- */
+.companion-cam-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.66rem;
+  color: var(--text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.companion-cam-toggle input {
+  accent-color: var(--accent-neon);
+}
+
+.companion-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.companion-empty {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.companion-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+}
+
+.companion-msg-user {
+  border-left: 2px solid var(--accent-neon);
+}
+
+.companion-msg-companion {
+  border-left: 2px solid var(--accent-teal);
+}
+
+.companion-msg-author {
+  font-size: 0.62rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.companion-msg-text {
+  font-size: 0.78rem;
+  color: var(--text-primary);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.companion-typing {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.companion-input-row {
+  display: flex;
+  gap: 6px;
+  align-items: flex-end;
+  margin-top: 8px;
+}
+
+.companion-input {
+  flex: 1;
+  resize: none;
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  padding: 6px 8px;
+}
+
+.companion-input:focus {
+  outline: none;
+  border-color: var(--accent-neon);
+}
+
+.companion-send {
+  flex-shrink: 0;
+  padding: 8px 14px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: var(--accent-neon);
+  color: var(--text-inverse);
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.companion-send:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 /* Still capture button (Recording panel) */
 .still-btn {
   display: flex;

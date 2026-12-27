@@ -1,6 +1,7 @@
 // GoPro Webcam Studio - Tauri application entry point
 
 pub mod ai_agent;
+pub mod companion;
 pub mod compositor;
 pub mod editor;
 pub mod frame;
@@ -544,6 +545,18 @@ fn list_recent_clips(
     )
 }
 
+/// AI Companion: one conversational turn, optionally carrying a camera
+/// snapshot (base64 JPEG) so the companion can "see" what the user sees.
+/// Runs off the main thread — a cold model load can take a while.
+#[tauri::command]
+async fn ai_companion(message: String, image_base64: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        companion::companion_respond(&message, image_base64.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -586,6 +599,8 @@ pub fn run() {
             ai_stitch,
             // AI Highlights auto-detection
             list_recent_clips,
+            // AI Companion (conversation + on-demand camera vision)
+            ai_companion,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
