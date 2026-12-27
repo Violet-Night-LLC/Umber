@@ -34,8 +34,9 @@ import {
 } from "./features/recording/index.ts";
 import type { BrowserRecorder, RecordingState } from "./features/recording/index.ts";
 import { loadSaveFolder, planMediaSave, saveSaveFolder } from "./features/storage/index.ts";
-import { computeSourceDraw } from "./features/zoom/index.ts";
+import { computeFitRect, computeZoomCrop, type SourceCrop } from "./features/zoom/index.ts";
 import { BackgroundPanel } from "./components/BackgroundPanel";
+import { FramingPanel } from "./components/FramingPanel";
 import { AiStitchPanel } from "./components/AiStitchPanel";
 import {
   DEFAULT_BACKGROUND_SETTINGS,
@@ -52,6 +53,17 @@ import {
   backgroundAssetReady,
   composeSourceWithBackground,
 } from "./features/background/composite.ts";
+import {
+  DEFAULT_FRAMING_SETTINGS,
+  FRAME_SMOOTH_FACTOR,
+  MIN_FRAME_ZOOM,
+  computeSubjectCrop,
+  framingAppliesTo,
+  getFaceDetector,
+  lerpCrop,
+  pickPrimaryFace,
+  type FramingSettings,
+} from "./features/framing/index.ts";
 
 import "./App.css";
 
@@ -85,6 +97,12 @@ function App() {
   const backgroundRef = useRef<BackgroundSettings>(DEFAULT_BACKGROUND_SETTINGS);
   const bgAssetElRef = useRef<HTMLImageElement | HTMLVideoElement | null>(null);
   const bgMaskRef = useRef<{ sourceId: string; mask: PersonMask } | null>(null);
+  // Auto-framing (face detection) — refs so the detection interval and the
+  // render loop read current values without re-subscribing.
+  const autoFrameRef = useRef(false);
+  const framingSourceRef = useRef<string | null>(null);
+  const framingTargetRef = useRef<Record<string, SourceCrop>>({});
+  const framingSmoothRef = useRef<Record<string, SourceCrop>>({});
   const enabledCamerasRef = useRef<string[]>([]);
   const mediaItemsRef = useRef<MediaItem[]>([]);
   const mediaElsRef = useRef<Map<string, HTMLImageElement | HTMLVideoElement>>(new Map());
@@ -120,6 +138,9 @@ function App() {
   const [bgAssetPath, setBgAssetPath] = useState<string | null>(null);
   const [bgAssetErr, setBgAssetErr] = useState<string | null>(null);
 
+  // Auto-framing state + plumbing.
+  const [framing, setFraming] = useState<FramingSettings>(DEFAULT_FRAMING_SETTINGS);
+
   // Mirror background settings + eligible enabled cameras into refs for the
   // render loop and the segmentation interval.
   useEffect(() => {
@@ -128,6 +149,15 @@ function App() {
       .filter((s) => s.enabled && backgroundAppliesTo(s.id))
       .map((s) => s.id);
   }, [background, sources]);
+
+  // Mirror auto-framing state + the primary eligible camera into refs for the
+  // detection interval and the render loop.
+  useEffect(() => {
+    autoFrameRef.current = framing.enabled;
+    framingSourceRef.current = framing.enabled
+      ? (sources.find((s) => s.enabled && framingAppliesTo(s.id))?.id ?? null)
+      : null;
+  }, [framing.enabled, sources]);
 
   // Load/unload the background asset element when the user picks a new file.
   useEffect(() => {
@@ -203,6 +233,49 @@ function App() {
       bgMaskRef.current = null;
     };
   }, [backgroundActive]);
+
+  // Auto-framing face detection (~12fps) on the primary eligible camera. Mirrors
+  // the segmentation loop: the detector updates a target crop in framingTargetRef
+  // that the 30fps render loop smooths toward, so framing stays fluid between
+  // detections and never blocks the render loop.
+  useEffect(() => {
+    if (!framing.enabled) {
+      framingTargetRef.current = {};
+      framingSmoothRef.current = {};
+      return;
+    }
+    let cancelled = false;
+    let timer: number | null = null;
+    void (async () => {
+      const detector = await getFaceDetector();
+      if (cancelled || !detector) return;
+      timer = window.setInterval(() => {
+        const sourceId = framingSourceRef.current;
+        if (!sourceId) return;
+        const vid = sourceVideosRef.current.get(sourceId as SourceType);
+        if (!vid || vid.readyState < 2) return;
+        try {
+          const face = pickPrimaryFace(detector.detectForVideo(vid, performance.now()));
+          if (!face) return; // keep the last target so framing doesn't snap back
+          const zoom = sourceZoomRef.current[sourceId] ?? 1;
+          const effZoom = Math.max(zoom, MIN_FRAME_ZOOM);
+          framingTargetRef.current[sourceId] = computeSubjectCrop(face, {
+            sourceWidth: vid.videoWidth,
+            sourceHeight: vid.videoHeight,
+            zoom: effZoom,
+          });
+        } catch {
+          // A bad frame shouldn't stall the loop.
+        }
+      }, 83); // ~12fps
+    })();
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearInterval(timer);
+      framingTargetRef.current = {};
+      framingSmoothRef.current = {};
+    };
+  }, [framing.enabled]);
 
   const setSourceZoom = useCallback((sourceId: SourceType, zoom: number) => {
     setSources((prev) =>
@@ -301,9 +374,32 @@ function App() {
         return false;
       }
       const el = vid ?? img!;
+      const zoom = sourceZoomRef.current[sourceId] ?? 1;
+
+      // Auto-framing: advance the smoothed subject-centered crop once per frame
+      // (null when framing is off / not applicable / no detection yet). Detection
+      // runs on a slower interval writing into framingTargetRef; this lerps toward
+      // it at render rate so motion stays fluid.
+      let framingCrop: SourceCrop | null = null;
+      if (
+        autoFrameRef.current &&
+        framingAppliesTo(sourceId) &&
+        framingSourceRef.current === sourceId
+      ) {
+        const target = framingTargetRef.current[sourceId];
+        if (target) {
+          const effZoom = Math.max(zoom, MIN_FRAME_ZOOM);
+          const prev = framingSmoothRef.current[sourceId] ?? computeZoomCrop(elW, elH, effZoom);
+          framingCrop = lerpCrop(prev, target, FRAME_SMOOTH_FACTOR);
+          framingSmoothRef.current[sourceId] = framingCrop;
+        }
+      }
+
       // Background replacement (GoPro / Generic Camera): composite the segmented person
       // over a blur/image/video/black/white backdrop. The preview canvas is what
-      // recording captures, so effects flow into saved videos automatically.
+      // recording captures, so effects flow into saved videos automatically. The
+      // auto-framing crop (when active) is threaded through so the person mask and
+      // the framed crop stay aligned.
       if (
         vid &&
         backgroundAppliesTo(sourceId) &&
@@ -319,7 +415,8 @@ function App() {
           y,
           w,
           h,
-          zoom: sourceZoomRef.current[sourceId] ?? 1,
+          zoom,
+          crop: framingCrop ?? undefined,
           settings: backgroundRef.current,
           asset: bgAssetElRef.current
             ? { el: bgAssetElRef.current, ready: backgroundAssetReady(bgAssetElRef.current) }
@@ -328,25 +425,27 @@ function App() {
         });
         if (drawn) return true;
       }
-      // Per-source zoom via the pure renderer math in features/zoom: aspect-fit into the
-      // cell, then center-crop the source (tames wide-angle/fisheye edges) at `zoom`.
-      const zoom = sourceZoomRef.current[sourceId] ?? 1;
-      const rect = computeSourceDraw(elW, elH, x, y, w, h, zoom);
+      // Per-source zoom via the pure renderer math in features/zoom: aspect-fit into
+      // the cell (computeFitRect), then crop the source. Auto-framing replaces the
+      // center crop with a subject-centered one; otherwise this is the plain zoom.
+      const crop = framingCrop ?? computeZoomCrop(elW, elH, zoom);
+      const fit = computeFitRect(elW, elH, x, y, w, h);
+      const isFullFrame = Math.abs(crop.sw - elW) < 0.5 && Math.abs(crop.sh - elH) < 0.5;
       try {
-        if (zoom > 1.001) {
+        if (isFullFrame) {
+          ctx.drawImage(el, Math.round(fit.dx), Math.round(fit.dy), Math.round(fit.dw), Math.round(fit.dh));
+        } else {
           ctx.drawImage(
             el,
-            rect.sx,
-            rect.sy,
-            rect.sw,
-            rect.sh,
-            Math.round(rect.dx),
-            Math.round(rect.dy),
-            Math.round(rect.dw),
-            Math.round(rect.dh)
+            Math.round(crop.sx),
+            Math.round(crop.sy),
+            Math.round(crop.sw),
+            Math.round(crop.sh),
+            Math.round(fit.dx),
+            Math.round(fit.dy),
+            Math.round(fit.dw),
+            Math.round(fit.dh)
           );
-        } else {
-          ctx.drawImage(el, Math.round(rect.dx), Math.round(rect.dy), Math.round(rect.dw), Math.round(rect.dh));
         }
         return true;
       } catch {
@@ -1183,6 +1282,7 @@ function App() {
               onAssetChange={setBgAssetPath}
               assetError={bgAssetErr}
             />
+            <FramingPanel settings={framing} onChange={setFraming} />
             <AiStitchPanel onNotify={showToast} />
           </div>
 

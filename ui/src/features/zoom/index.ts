@@ -50,6 +50,51 @@ export function computeZoomCrop(
 }
 
 /** A fully-resolved source draw: which part of the source to read, and where to put it. */
+/**
+ * Aspect-fit destination rectangle, independent of zoom/crop.
+ *
+ * The largest rect that fits inside the cell (x, y, cellW, cellH) while
+ * preserving the source aspect ratio (letterbox / pillarbox), centered in the
+ * cell. This is *where* the (possibly cropped) source lands on the canvas;
+ * pairing it with any crop rect lets auto-framing re-target the crop without
+ * moving the on-screen destination.
+ */
+export interface FitRect {
+  dx: number;
+  dy: number;
+  dw: number;
+  dh: number;
+}
+
+export function computeFitRect(
+  sourceWidth: number,
+  sourceHeight: number,
+  x: number,
+  y: number,
+  cellW: number,
+  cellH: number,
+): FitRect {
+  const elW = Math.max(1, sourceWidth);
+  const elH = Math.max(1, sourceHeight);
+
+  const srcAspect = elW / elH;
+  const targetAspect = cellW / Math.max(1, cellH);
+  let dw = cellW;
+  let dh = cellH;
+  let dx = x;
+  let dy = y;
+  if (srcAspect > targetAspect) {
+    // Source wider than cell -> fit by width, pillarbox.
+    dh = cellW / srcAspect;
+    dy = y + (cellH - dh) / 2;
+  } else {
+    // Source taller (or equal) -> fit by height, letterbox.
+    dw = cellH * srcAspect;
+    dx = x + (cellW - dw) / 2;
+  }
+  return { dx, dy, dw, dh };
+}
+
 export interface SourceDrawRect {
   /** Source crop region (sx, sy, sw, sh) in source pixels. */
   sx: number;

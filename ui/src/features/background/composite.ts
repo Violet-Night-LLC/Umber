@@ -6,7 +6,7 @@
 // fill. The preview canvas is what recording captures (canvas.captureStream),
 // so effects flow into saved recordings automatically.
 
-import { computeSourceDraw } from "../zoom/index.ts";
+import { computeFitRect, computeZoomCrop, type SourceCrop } from "../zoom/index.ts";
 import {
   coverFit,
   cropMaskSourceRect,
@@ -33,6 +33,12 @@ export interface ComposeOptions {
   w: number;
   h: number;
   zoom: number;
+  /**
+   * Optional crop override (e.g. auto-framing's subject-centered crop). When
+   * provided it replaces the center zoom crop; the aspect-fit destination is
+   * unchanged. Falls back to computeZoomCrop when absent.
+   */
+  crop?: SourceCrop;
   settings: BackgroundSettings;
   asset: BackgroundAsset | null;
   mask: PersonMask | null;
@@ -75,15 +81,16 @@ export function composeSourceWithBackground(opts: ComposeOptions): boolean {
   if (mode === "none") return false;
   if (!mask || shouldPassThrough(mask.coverage)) return false;
 
-  const rect = computeSourceDraw(elW, elH, x, y, w, h, zoom);
-  const sx = Math.round(rect.sx);
-  const sy = Math.round(rect.sy);
-  const sw = Math.round(rect.sw);
-  const sh = Math.round(rect.sh);
-  const dx = Math.round(rect.dx);
-  const dy = Math.round(rect.dy);
-  const dw = Math.round(rect.dw);
-  const dh = Math.round(rect.dh);
+  const crop = opts.crop ?? computeZoomCrop(elW, elH, zoom);
+  const fit = computeFitRect(elW, elH, x, y, w, h);
+  const sx = Math.round(crop.sx);
+  const sy = Math.round(crop.sy);
+  const sw = Math.round(crop.sw);
+  const sh = Math.round(crop.sh);
+  const dx = Math.round(fit.dx);
+  const dy = Math.round(fit.dy);
+  const dw = Math.round(fit.dw);
+  const dh = Math.round(fit.dh);
   if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return false;
 
   // 1. Backdrop layer.
