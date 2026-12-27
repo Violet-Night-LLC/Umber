@@ -66,6 +66,10 @@ pub struct StitchResult {
     pub segment_count: usize,
     /// Human summary of the agent's reasoning.
     pub rationale: String,
+    /// AI-generated shareable title for the highlight reel.
+    pub title: String,
+    /// AI-generated shareable description for the highlight reel.
+    pub description: String,
 }
 
 /// Trait for AI stitching services.
@@ -410,12 +414,72 @@ pub struct DirectedClip {
     pub duration: f64,
 }
 
+/// The director model's full output: clip selections, the editing rationale,
+/// and a shareable title + description for the finished reel.
+#[derive(Debug, Clone)]
+struct DirectorPlan {
+    clips: Vec<DirectedClip>,
+    rationale: String,
+    title: String,
+    description: String,
+}
+
+/// Parse the director's (lenient) JSON reply into a [`DirectorPlan`]. Missing
+/// or malformed fields fall back to empty strings; [`OllamaAiAgent::stitch`]
+/// replaces those with sensible defaults.
+fn parse_director_plan(text: &str) -> DirectorPlan {
+    let parsed = parse_json_object(text);
+    let rationale = parsed
+        .get("rationale")
+        .and_then(|r| r.as_str())
+        .unwrap_or("No rationale provided.")
+        .to_string();
+    let title = parsed
+        .get("title")
+        .and_then(|t| t.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let description = parsed
+        .get("description")
+        .and_then(|d| d.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let mut clips = Vec::new();
+    if let Some(list) = parsed.get("clips").and_then(|c| c.as_array()) {
+        for item in list {
+            let name = item
+                .get("name")
+                .and_then(|n| n.as_str())
+                .unwrap_or("")
+                .to_string();
+            let start = item
+                .get("start")
+                .and_then(|d| d.as_f64())
+                .unwrap_or(0.0)
+                .max(0.0);
+            let duration = item
+                .get("duration")
+                .and_then(|d| d.as_f64())
+                .unwrap_or(5.0);
+            clips.push(DirectedClip { name, start, duration });
+        }
+    }
+    DirectorPlan {
+        clips,
+        rationale,
+        title,
+        description,
+    }
+}
+
 /// Build the editing prompt and ask the reasoning model for a plan.
 ///
 /// Returns the directed clip selections (in the model's chosen order) and the
 /// one-sentence rationale. Selections are resolved against the analyses by
 /// [`plan_to_segments`]; an empty list means "fall back to the baseline".
-fn make_plan(analyses: &[ClipAnalysis], max_clips: usize) -> Result<(Vec<DirectedClip>, String)> {
+fn make_plan(analyses: &[ClipAnalysis], max_clips: usize) -> Result<DirectorPlan> {
     let clips: Vec<DirectorClip> = analyses
         .iter()
         .map(|a| DirectorClip {
@@ -434,8 +498,9 @@ fn make_plan(analyses: &[ClipAnalysis], max_clips: usize) -> Result<(Vec<Directe
          Choose their ORDER to tell a coherent flow (best/most interesting first or a logical narrative), \
          and for each pick the most interesting DURATION (seconds) to keep, up to its full length. \
          Use at most {} clips. \
-         Prefer clips with higher interest. Reply with ONLY JSON: \
-         {{\"clips\":[{{\"name\":\"clipName\",\"start\":0,\"duration\":5}}, ...], \"rationale\":\"one sentence\"}}. \
+         Prefer clips with higher interest. Also write a short catchy TITLE (max 60 characters) and a \
+         one- or two-sentence DESCRIPTION for sharing this reel. Reply with ONLY JSON: \
+         {{\"clips\":[{{\"name\":\"clipName\",\"start\":0,\"duration\":5}}, ...], \"rationale\":\"one sentence\", \"title\":\"short catchy title (max 60 characters)\", \"description\":\"one or two sentences for sharing this reel\"}}. \
          Clips: {}",
         max_clips.min(clips.len()),
         serde_json::to_string(&clips)?
@@ -461,25 +526,9 @@ fn make_plan(analyses: &[ClipAnalysis], max_clips: usize) -> Result<(Vec<Directe
     let text = resp.response.unwrap_or_default();
     info!("director plan: {text}");
 
-    // Extract the clip-name -> (start, duration) mapping from JSON.
-    let parsed = parse_json_object(&text);
-    let rationale = parsed
-        .get("rationale")
-        .and_then(|r| r.as_str())
-        .unwrap_or("No rationale provided.")
-        .to_string();
-
-    let mut directed = Vec::new();
-    if let Some(list) = parsed.get("clips").and_then(|c| c.as_array()) {
-        for item in list {
-            let name = item.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
-            let start = item.get("start").and_then(|d| d.as_f64()).unwrap_or(0.0).max(0.0);
-            let duration = item.get("duration").and_then(|d| d.as_f64()).unwrap_or(5.0);
-            directed.push(DirectedClip { name, start, duration });
-        }
-    }
-    info!("director selected {} clip(s)", directed.len());
-    Ok((directed, rationale))
+    let plan = parse_director_plan(&text);
+    info!("director selected {} clip(s)", plan.clips.len());
+    Ok(plan)
 }
 
 /// Map the director's plan onto renderable segments against the analyses.
@@ -756,21 +805,40 @@ impl AiAgent for OllamaAiAgent {
         }
 
         let max_clips = params.max_clips.max(1);
-        let (directed, rationale) = make_plan(&analyses, max_clips).unwrap_or_else(|e| {
+        let directed_plan = make_plan(&analyses, max_clips).unwrap_or_else(|e| {
             warn!("director planning failed ({e}); using interest-sorted fallback");
-            (Vec::new(), "Auto-ordered by visual interest.".to_string())
+            DirectorPlan {
+                clips: Vec::new(),
+                rationale: "Auto-ordered by visual interest.".to_string(),
+                title: "Highlight Reel".to_string(),
+                description: String::new(),
+            }
         });
 
         let mut plan = render(
             &self.ff,
             &analyses,
-            &directed,
+            &directed_plan.clips,
             max_clips,
             &params.out_path,
             params.width as i32,
             params.height as i32,
         )?;
-        plan.rationale = rationale;
+        plan.rationale = directed_plan.rationale;
+
+        let title = if directed_plan.title.trim().is_empty() {
+            "Highlight Reel".to_string()
+        } else {
+            directed_plan.title
+        };
+        let description = if directed_plan.description.trim().is_empty() {
+            format!(
+                "A {}-segment highlight reel directed by your local AI.",
+                plan.segments.len()
+            )
+        } else {
+            directed_plan.description
+        };
 
         info!(
             "AI stitch complete (agent={}, output={}, segments={}, duration={:.1})",
@@ -785,6 +853,8 @@ impl AiAgent for OllamaAiAgent {
             duration_secs: plan.duration_secs,
             segment_count: plan.segments.len(),
             rationale: plan.rationale,
+            title,
+            description,
         })
     }
 
@@ -852,6 +922,27 @@ mod tests {
     fn test_parse_json_object_embedded() {
         let v = parse_json_object("Sure! Here: {\"action\":\"running\"} Done.");
         assert_eq!(v["action"], "running");
+    }
+
+    #[test]
+    fn test_parse_director_plan_extracts_fields() {
+        let plan = parse_director_plan(
+            r#"{"clips":[{"name":"a.mp4","start":1,"duration":4}],"rationale":"best moments","title":"Trail Run Highlights","description":"A quick cut of the best trail moments."}"#,
+        );
+        assert_eq!(plan.clips.len(), 1);
+        assert_eq!(plan.clips[0].name, "a.mp4");
+        assert_eq!(plan.title, "Trail Run Highlights");
+        assert_eq!(plan.description, "A quick cut of the best trail moments.");
+        assert_eq!(plan.rationale, "best moments");
+    }
+
+    #[test]
+    fn test_parse_director_plan_handles_missing_fields() {
+        let plan = parse_director_plan(r#"{"clips":[]}"#);
+        assert!(plan.clips.is_empty());
+        assert_eq!(plan.title, "");
+        assert_eq!(plan.description, "");
+        assert_eq!(plan.rationale, "No rationale provided.");
     }
 
     #[test]

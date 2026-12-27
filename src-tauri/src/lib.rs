@@ -450,6 +450,100 @@ fn save_media_file(folder: String, file_name: String, data: Vec<u8>) -> Result<S
     Ok(path.to_string_lossy().into_owned())
 }
 
+/// A video clip discovered by AI Highlights auto-detection.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RecentClip {
+    /// Absolute file path.
+    pub path: String,
+    /// File name, for display.
+    pub name: String,
+    /// Size in bytes.
+    pub size_bytes: u64,
+    /// Last-modified time as Unix seconds.
+    pub modified_unix_secs: u64,
+}
+
+/// Video extensions considered by auto-detection (lower-case, no dot).
+const RECENT_CLIP_EXTENSIONS: &[&str] = &["webm", "mp4", "mov", "mkv", "m4v", "avi"];
+
+/// Scan `folder` for recent video clips, newest first.
+///
+/// Keeps files whose extension is in [`RECENT_CLIP_EXTENSIONS`] and whose
+/// last-modified time is within `max_age_hours`, returning at most
+/// `max_count`. A missing or unreadable folder yields an empty list rather
+/// than an error, so auto-detection degrades gracefully.
+pub fn scan_recent_clips(
+    folder: &str,
+    max_age_hours: u64,
+    max_count: usize,
+) -> Result<Vec<RecentClip>, String> {
+    let dir = std::path::Path::new(folder);
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("Could not read folder: {e}"))?;
+    let cutoff = std::time::SystemTime::now()
+        .checked_sub(std::time::Duration::from_secs(max_age_hours.saturating_mul(3600)));
+    let mut clips: Vec<RecentClip> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_video = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| {
+                let lower = e.to_lowercase();
+                RECENT_CLIP_EXTENSIONS.contains(&lower.as_str())
+            })
+            .unwrap_or(false);
+        if !is_video {
+            continue;
+        }
+        let meta = match entry.metadata() {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        let modified = match meta.modified() {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+        if let Some(cutoff) = cutoff {
+            if modified < cutoff {
+                continue;
+            }
+        }
+        let modified_unix_secs = modified
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        clips.push(RecentClip {
+            path: path.to_string_lossy().into_owned(),
+            name: entry.file_name().to_string_lossy().into_owned(),
+            size_bytes: meta.len(),
+            modified_unix_secs,
+        });
+    }
+    clips.sort_by(|a, b| b.modified_unix_secs.cmp(&a.modified_unix_secs));
+    clips.truncate(max_count.max(1));
+    Ok(clips)
+}
+
+/// List recent video clips from a folder for AI Highlights auto-detection.
+///
+/// Defaults to the last 7 days and at most 12 clips. Returns an empty list
+/// (not an error) when the folder is missing or holds no recent video.
+#[tauri::command]
+fn list_recent_clips(
+    folder: String,
+    max_age_hours: Option<u64>,
+    max_count: Option<u32>,
+) -> Result<Vec<RecentClip>, String> {
+    scan_recent_clips(
+        &folder,
+        max_age_hours.unwrap_or(168),
+        max_count.unwrap_or(12) as usize,
+    )
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -490,6 +584,8 @@ pub fn run() {
             push_virtual_cam_frame,
             // AI clip-stitching editor
             ai_stitch,
+            // AI Highlights auto-detection
+            list_recent_clips,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -534,5 +630,55 @@ mod save_media_file_tests {
         )
         .unwrap_err();
         assert!(err.contains("does not exist"));
+    }
+}
+
+#[cfg(test)]
+mod recent_clips_tests {
+    use super::{scan_recent_clips, RECENT_CLIP_EXTENSIONS};
+
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn finds_video_files_and_skips_others() {
+        let dir = temp_dir("umber-recent-clips-find");
+        std::fs::write(dir.join("a.webm"), b"x").unwrap();
+        std::fs::write(dir.join("b.mp4"), b"x").unwrap();
+        std::fs::write(dir.join("notes.txt"), b"x").unwrap();
+        let clips = scan_recent_clips(dir.to_str().unwrap(), 168, 12).unwrap();
+        assert_eq!(clips.len(), 2);
+        assert!(clips
+            .iter()
+            .all(|c| c.name.ends_with(".webm") || c.name.ends_with(".mp4")));
+        assert!(clips.iter().all(|c| c.size_bytes == 1));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn missing_folder_returns_empty() {
+        let clips = scan_recent_clips("Z:/umber-no-such-folder", 168, 12).unwrap();
+        assert!(clips.is_empty());
+    }
+
+    #[test]
+    fn truncates_to_max_count() {
+        let dir = temp_dir("umber-recent-clips-limit");
+        for i in 0..5 {
+            std::fs::write(dir.join(format!("clip{i}.webm")), b"x").unwrap();
+        }
+        let clips = scan_recent_clips(dir.to_str().unwrap(), 168, 2).unwrap();
+        assert_eq!(clips.len(), 2);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn extension_list_contains_common_video_types() {
+        assert!(RECENT_CLIP_EXTENSIONS.contains(&"webm"));
+        assert!(RECENT_CLIP_EXTENSIONS.contains(&"mp4"));
+        assert!(RECENT_CLIP_EXTENSIONS.contains(&"mov"));
     }
 }

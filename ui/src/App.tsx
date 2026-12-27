@@ -37,7 +37,7 @@ import { loadSaveFolder, planMediaSave, saveSaveFolder } from "./features/storag
 import { computeFitRect, computeZoomCrop, type SourceCrop } from "./features/zoom/index.ts";
 import { BackgroundPanel } from "./components/BackgroundPanel";
 import { FramingPanel } from "./components/FramingPanel";
-import { AiStitchPanel } from "./components/AiStitchPanel";
+import { AiHighlightsPanel } from "./components/AiHighlightsPanel";
 import {
   DEFAULT_BACKGROUND_SETTINGS,
   backgroundAppliesTo,
@@ -1283,7 +1283,7 @@ function App() {
               assetError={bgAssetErr}
             />
             <FramingPanel settings={framing} onChange={setFraming} />
-            <AiStitchPanel onNotify={showToast} />
+            <AiHighlightsPanel onNotify={showToast} />
           </div>
 
           {/* Bottom: Media Library */}
