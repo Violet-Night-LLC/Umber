@@ -86,6 +86,11 @@ jobs:
         working-directory: ui
         run: npm ci
 
+      # Run the Tauri CLI from src-tauri/ (where tauri.conf.json lives). From
+      # ui/ it cannot see the config (src-tauri/ is a sibling, not a subfolder)
+      # and panics with "Couldn't recognize the current folder as a Tauri project".
       - name: Build Tauri app
-        working-directory: ui
-        run: npm run tauri build
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          PATH="$GITHUB_WORKSPACE/ui/node_modules/.bin:$PATH" tauri build
