@@ -228,7 +228,7 @@ body {
 
 .workspace {
   display: grid;
-  grid-template-columns: 320px 1fr 300px;
+  grid-template-columns: 320px 1fr 340px;
   grid-template-rows: 1fr auto 64px;
   grid-template-areas:
     "sources preview controls"
@@ -263,6 +263,12 @@ body {
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
+}
+
+/* Keep every control panel at its natural height so the column scrolls
+   rather than compressing each card's body (fixes condensed widgets). */
+.controls-panel > .panel {
+  flex-shrink: 0;
 }
 
 /* Bottom: Media Library */
