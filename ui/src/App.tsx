@@ -306,6 +306,7 @@ function App() {
   const [connectionState, setConnectionState] = useState<ConnectionState>("Disconnected");
   const [sourceHealth, setSourceHealth] = useState<HealthState>("Uninitialized");
   const [autoReconnect, setAutoReconnect] = useState<boolean>(true);
+  const [micEnabled, setMicEnabled] = useState<boolean>(true);
   const [recordingState, setRecordingState] = useState<RecordingState>({
     state: "idle",
     duration: 0,
@@ -1002,7 +1003,7 @@ function App() {
       return;
     }
 
-    startCountdown(() => {
+    startCountdown(async () => {
       const canvas = previewCanvasRef.current;
       if (!canvas || canvas.width === 0 || canvas.height === 0) {
         setRecordingState((prev) => resetRecording(prev, "Preview canvas is not ready."));
@@ -1012,8 +1013,19 @@ function App() {
 
       let captureStream: MediaStream | null = null;
       try {
-        captureStream = canvas.captureStream(30);
-        const recorder = createBrowserRecorder(captureStream, {
+        const videoStream = canvas.captureStream(30);
+        captureStream = videoStream;
+        // A canvas stream carries video only. Pull in the microphone (the OS
+        // default input) so the recording isn't silent, when audio is enabled.
+        if (micEnabled) {
+          try {
+            const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            micStream.getAudioTracks().forEach((track) => videoStream.addTrack(track));
+          } catch {
+            showToast("Microphone unavailable; recording video only.", "error");
+          }
+        }
+        const recorder = createBrowserRecorder(videoStream, {
           onStop: (blob) => {
             mediaRecorderRef.current = null;
             if (recordingTimerRef.current) {
@@ -1053,7 +1065,7 @@ function App() {
         setRecordingState((prev) => resetRecording(prev, String(err)));
       }
     });
-  }, [showToast, startCountdown, isCapturing, saveCapturedFile]);
+  }, [showToast, startCountdown, isCapturing, saveCapturedFile, micEnabled]);
 
   const stopRecording = useCallback(() => {
     if (mediaRecorderRef.current?.active) {
@@ -1166,6 +1178,8 @@ function App() {
     },
     autoReconnect,
     onAutoReconnectChange: setAutoReconnect,
+    micEnabled,
+    onMicEnabledChange: setMicEnabled,
     isCapturing,
     onStopCapture: stopCapture,
     onClose: () => setShowSettings(false),

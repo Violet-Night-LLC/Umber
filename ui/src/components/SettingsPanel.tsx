@@ -3,6 +3,8 @@ export interface SettingsPanelProps {
   onResolutionChange: (value: string) => void;
   autoReconnect: boolean;
   onAutoReconnectChange: (checked: boolean) => void;
+  micEnabled: boolean;
+  onMicEnabledChange: (checked: boolean) => void;
   isCapturing: boolean;
   onStopCapture: () => void;
   onClose: () => void;
@@ -16,6 +18,8 @@ export function SettingsPanel({
   onResolutionChange,
   autoReconnect,
   onAutoReconnectChange,
+  micEnabled,
+  onMicEnabledChange,
   isCapturing,
   onStopCapture,
   onClose,
@@ -80,6 +84,17 @@ export function SettingsPanel({
               checked={autoReconnect}
               onChange={(e) => onAutoReconnectChange(e.target.checked)}
               aria-label="Auto-reconnect on disconnect"
+            />
+          </div>
+          <div className="setting-row">
+            <label>Microphone</label>
+            <input
+              type="checkbox"
+              className="setting-switch"
+              checked={micEnabled}
+              onChange={(e) => onMicEnabledChange(e.target.checked)}
+              aria-label="Include microphone audio in recordings"
+              title="Record audio from the default microphone"
             />
           </div>
         </div>
