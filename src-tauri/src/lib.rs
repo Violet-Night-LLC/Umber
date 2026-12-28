@@ -526,7 +526,7 @@ pub fn scan_recent_clips(
             modified_unix_secs,
         });
     }
-    clips.sort_by(|a, b| b.modified_unix_secs.cmp(&a.modified_unix_secs));
+    clips.sort_by_key(|a| std::cmp::Reverse(a.modified_unix_secs));
     clips.truncate(max_count.max(1));
     Ok(clips)
 }
