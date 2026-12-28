@@ -12,11 +12,65 @@ export interface MediaItem {
   path: string;
 }
 
+export interface ClipAudioState {
+  volume: number;
+  muted: boolean;
+  blocked: boolean;
+}
+
 export interface MediaLibraryProps {
   mediaItems: MediaItem[];
   onToggle: (id: string) => void;
   onRemove: (id: string) => void;
   onImport: () => Promise<void>;
+  clipAudio?: Record<string, ClipAudioState>;
+  onClipVolume?: (id: string, volume: number) => void;
+  onClipMuteToggle?: (id: string) => void;
+}
+
+function ClipAudioControls({
+  item,
+  audio,
+  onVolume,
+  onMuteToggle,
+}: {
+  item: MediaItem;
+  audio?: ClipAudioState;
+  onVolume: (id: string, volume: number) => void;
+  onMuteToggle: (id: string) => void;
+}) {
+  const muted = audio?.muted ?? false;
+  const blocked = audio?.blocked ?? false;
+  return (
+    <div className="media-audio" onClick={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        className={`media-mute ${muted || blocked ? "off" : "on"}`}
+        onClick={() => onMuteToggle(item.id)}
+        title={
+          blocked
+            ? "Sound blocked by autoplay policy — click to enable"
+            : muted
+              ? "Unmute"
+              : "Mute"
+        }
+        aria-label={muted || blocked ? "Unmute clip" : "Mute clip"}
+      >
+        {muted || blocked ? "🔇" : "🔊"}
+      </button>
+      <input
+        className="media-volume"
+        type="range"
+        min={0}
+        max={1}
+        step={0.05}
+        value={muted ? 0 : (audio?.volume ?? 1)}
+        onChange={(e) => onVolume(item.id, Number(e.target.value))}
+        aria-label={`Volume for ${item.name}`}
+      />
+      {blocked && <span className="media-audio-hint">tap 🔊 for sound</span>}
+    </div>
+  );
 }
 
 export function MediaLibrary({
@@ -24,6 +78,9 @@ export function MediaLibrary({
   onToggle,
   onRemove,
   onImport,
+  clipAudio,
+  onClipVolume,
+  onClipMuteToggle,
 }: MediaLibraryProps) {
   const searchRef = useRef<HTMLInputElement>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -123,6 +180,14 @@ export function MediaLibrary({
                 </div>
               )}
               <div className="media-name">{item.name}</div>
+              {item.kind === "video" && onClipVolume && onClipMuteToggle && (
+                <ClipAudioControls
+                  item={item}
+                  audio={clipAudio?.[item.id]}
+                  onVolume={onClipVolume}
+                  onMuteToggle={onClipMuteToggle}
+                />
+              )}
               <button
                 type="button"
                 className={`media-toggle ${item.enabled ? "enabled" : ""}`}

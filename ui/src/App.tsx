@@ -7,6 +7,7 @@ import {
   MediaLibrary,
   MediaItem,
   MediaKind,
+  ClipAudioState,
 } from "./components/MediaLibrary";
 import { LayoutSelector, SceneLayout } from "./components/LayoutSelector";
 import { PreviewPanel, PreviewPanelProps } from "./components/PreviewPanel";
@@ -299,6 +300,7 @@ function App() {
   }, []);
 
   const [mediaItems, setMediaItems] = useState<MediaItem[]>([]);
+  const [clipAudio, setClipAudio] = useState<Record<string, ClipAudioState>>({});
   const [sceneLayout, setSceneLayout] = useState<SceneLayout>("single");
   const [fps, setFps] = useState<number>(0);
   const [resolution, setResolution] = useState<string>("1920x1080");
@@ -802,7 +804,9 @@ function App() {
         const kind: MediaKind = isImage ? "image" : "video";
         const item: MediaItem = { id, name, kind, enabled: true, active: true, path: p };
         newItems.push(item);
-        mediaElsRef.current.set(id, loadMediaElement(pathToUrl(p), kind));
+        const el = loadMediaElement(pathToUrl(p), kind);
+        mediaElsRef.current.set(id, el);
+        if (el instanceof HTMLVideoElement) initClipAudio(id, el);
       }
 
       mediaItemsRef.current = [...mediaItemsRef.current, ...newItems];
@@ -827,7 +831,7 @@ function App() {
     }
     const vid = document.createElement("video");
     vid.src = url;
-    vid.muted = true;
+    vid.muted = false;
     vid.loop = true;
     vid.autoplay = true;
     vid.playsInline = true;
@@ -844,6 +848,73 @@ function App() {
     document.body.appendChild(vid);
     vid.play().catch(() => {});
     return vid;
+  };
+
+  // Attempt unmuted playback for imported clips. WebView2 may block autoplay
+  // with sound; in that case fall back to muted playback (frames keep drawing)
+  // and mark the clip "sound blocked" so its controls can re-enable audio on
+  // user interaction.
+  const initClipAudio = (id: string, vid: HTMLVideoElement) => {
+    vid.muted = false;
+    vid.volume = 1;
+    const markBlocked = () => {
+      vid.muted = true;
+      vid.play().catch(() => {});
+      setClipAudio((prev) => ({
+        ...prev,
+        [id]: { volume: prev[id]?.volume ?? 1, muted: true, blocked: true },
+      }));
+    };
+    vid
+      .play()
+      .then(() => {
+        setClipAudio((prev) => ({
+          ...prev,
+          [id]: { volume: 1, muted: false, blocked: false },
+        }));
+      })
+      .catch(markBlocked);
+  };
+
+  const applyClipAudio = (
+    id: string,
+    next: { volume?: number; muted?: boolean }
+  ) => {
+    const el = mediaElsRef.current.get(id);
+    if (el instanceof HTMLVideoElement) {
+      if (next.volume !== undefined) el.volume = next.volume;
+      if (next.muted === false) {
+        el.muted = false;
+        el.play().catch(() => {});
+      } else if (next.muted === true) {
+        el.muted = true;
+      }
+    }
+    setClipAudio(
+      (prev) => {
+        const cur = prev[id] ?? { volume: 1, muted: false, blocked: false };
+        return {
+          ...prev,
+          [id]: {
+            volume: next.volume ?? cur.volume,
+            muted: next.muted ?? cur.muted,
+            blocked: false,
+          },
+        };
+      }
+    );
+  };
+
+  // Interacting with the volume slider is itself a user interaction, so
+  // raising volume also re-enables sound for clips whose autoplay was blocked.
+  const setClipVolume = (id: string, volume: number) => {
+    applyClipAudio(id, volume > 0 ? { volume, muted: false } : { volume });
+  };
+
+  const toggleClipMute = (id: string) => {
+    const el = mediaElsRef.current.get(id);
+    const currentlyMuted = el instanceof HTMLVideoElement ? el.muted : true;
+    applyClipAudio(id, { muted: !currentlyMuted });
   };
 
   const toggleMedia = (id: string) => {
@@ -875,6 +946,12 @@ function App() {
       el.remove();
     }
     mediaElsRef.current.delete(id);
+    setClipAudio((prev) => {
+      if (!(id in prev)) return prev;
+      const rest = { ...prev };
+      delete rest[id];
+      return rest;
+    });
     mediaItemsRef.current = mediaItemsRef.current.filter((m) => m.id !== id);
     setMediaItems(mediaItemsRef.current);
     const remaining =
@@ -1324,6 +1401,9 @@ function App() {
             onToggle={toggleMedia}
             onRemove={removeMedia}
             onImport={importMedia}
+            clipAudio={clipAudio}
+            onClipVolume={setClipVolume}
+            onClipMuteToggle={toggleClipMute}
           />
 
           {/* Status bar (full-width row) */}

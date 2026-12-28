@@ -2195,3 +2195,39 @@ body {
   flex-shrink: 0;
 }
 .small-btn:hover { background: rgba(255, 255, 255, 0.08); }
+
+/* ---------- Clip audio controls (Media Library) ---------- */
+.media-audio {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 4px 6px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.media-mute {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: 0.9rem;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+}
+.media-mute:hover { background: var(--bg-panel); }
+.media-mute.off { opacity: 0.7; }
+.media-volume {
+  flex: 1;
+  min-width: 0;
+  height: 4px;
+  accent-color: var(--accent-neon);
+  cursor: pointer;
+}
+.media-audio-hint {
+  font-size: 0.62rem;
+  color: var(--warning);
+  white-space: nowrap;
+}
