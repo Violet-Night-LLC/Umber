@@ -40,6 +40,7 @@ import { FramingPanel } from "./components/FramingPanel";
 import { AiHighlightsPanel } from "./components/AiHighlightsPanel";
 import { CompanionPanel } from "./components/CompanionPanel";
 import { TranscriptionPanel } from "./components/TranscriptionPanel";
+import { ComparePanel } from "./components/ComparePanel";
 import {
   DEFAULT_BACKGROUND_SETTINGS,
   backgroundAppliesTo,
@@ -1314,6 +1315,7 @@ function App() {
             <AiHighlightsPanel onNotify={showToast} />
             <CompanionPanel onNotify={showToast} captureFrame={captureFrame} />
             <TranscriptionPanel onNotify={showToast} />
+            <ComparePanel onNotify={showToast} />
           </div>
 
           {/* Bottom: Media Library */}

@@ -2,6 +2,7 @@
 
 pub mod ai_agent;
 pub mod companion;
+pub mod compare;
 pub mod transcription;
 pub mod compositor;
 pub mod editor;
@@ -578,6 +579,23 @@ async fn transcribe_media(
     .map_err(|e| e.to_string())?
 }
 
+/// Compare two clips: split-screen (side by side) or sequential (back to
+/// back), rendered locally with FFmpeg. Runs off the main thread.
+#[tauri::command]
+async fn compare_clips(
+    left_path: String,
+    right_path: String,
+    out_path: String,
+    mode: compare::CompareMode,
+    audio: compare::CompareAudio,
+) -> Result<compare::CompareResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        compare::compare_clips(&left_path, &right_path, &out_path, mode, audio)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -624,6 +642,8 @@ pub fn run() {
             ai_companion,
             // Local transcription + captions (Python sidecar)
             transcribe_media,
+            // Clip comparison (split-screen / sequential, local FFmpeg)
+            compare_clips,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
