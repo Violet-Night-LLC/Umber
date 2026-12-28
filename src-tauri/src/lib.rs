@@ -3,7 +3,6 @@
 pub mod ai_agent;
 pub mod companion;
 pub mod compare;
-pub mod transcription;
 pub mod compositor;
 pub mod editor;
 pub mod frame;
@@ -11,6 +10,7 @@ pub mod output;
 pub mod scene;
 pub mod source_bus;
 pub mod sources;
+pub mod transcription;
 
 use std::sync::{Arc, Mutex};
 
@@ -485,8 +485,9 @@ pub fn scan_recent_clips(
         return Ok(Vec::new());
     }
     let entries = std::fs::read_dir(dir).map_err(|e| format!("Could not read folder: {e}"))?;
-    let cutoff = std::time::SystemTime::now()
-        .checked_sub(std::time::Duration::from_secs(max_age_hours.saturating_mul(3600)));
+    let cutoff = std::time::SystemTime::now().checked_sub(std::time::Duration::from_secs(
+        max_age_hours.saturating_mul(3600),
+    ));
     let mut clips: Vec<RecentClip> = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
@@ -569,11 +570,7 @@ async fn transcribe_media(
     model: Option<String>,
 ) -> Result<transcription::TranscribeResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        transcription::run_transcription(
-            &media_path,
-            &out_srt,
-            model.as_deref().unwrap_or("base"),
-        )
+        transcription::run_transcription(&media_path, &out_srt, model.as_deref().unwrap_or("base"))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -648,7 +645,6 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
-
 
 #[cfg(test)]
 mod save_media_file_tests {

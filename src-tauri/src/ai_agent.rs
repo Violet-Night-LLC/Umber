@@ -459,11 +459,12 @@ fn parse_director_plan(text: &str) -> DirectorPlan {
                 .and_then(|d| d.as_f64())
                 .unwrap_or(0.0)
                 .max(0.0);
-            let duration = item
-                .get("duration")
-                .and_then(|d| d.as_f64())
-                .unwrap_or(5.0);
-            clips.push(DirectedClip { name, start, duration });
+            let duration = item.get("duration").and_then(|d| d.as_f64()).unwrap_or(5.0);
+            clips.push(DirectedClip {
+                name,
+                start,
+                duration,
+            });
         }
     }
     DirectorPlan {
@@ -587,7 +588,10 @@ pub fn plan_to_segments(
         }
         let max_start = (a.duration_secs - MIN_SEGMENT_SECS).max(0.0);
         let start = directed.start.max(0.0).min(max_start);
-        let duration = directed.duration.max(MIN_SEGMENT_SECS).min(a.duration_secs - start);
+        let duration = directed
+            .duration
+            .max(MIN_SEGMENT_SECS)
+            .min(a.duration_secs - start);
         used.push(path_key);
         out.push((idx, start, duration));
     }
@@ -623,8 +627,8 @@ fn render(
     }
 
     // Segments as (analysis index, trim start, duration).
-    let selected: Vec<(usize, f64, f64)> =
-        plan_to_segments(analyses, plan, max_clips).unwrap_or_else(|| {
+    let selected: Vec<(usize, f64, f64)> = plan_to_segments(analyses, plan, max_clips)
+        .unwrap_or_else(|| {
             let mut order: Vec<usize> = (0..analyses.len()).collect();
             order.sort_by(|&x, &y| analyses[y].interest.total_cmp(&analyses[x].interest));
             order.truncate(max_clips.max(1));
@@ -985,8 +989,16 @@ mod tests {
             clip("c.mp4", 40.0, 7.0),
         ];
         let plan = vec![
-            DirectedClip { name: "c.mp4".into(), start: 10.0, duration: 5.0 },
-            DirectedClip { name: "a.mp4".into(), start: 0.0, duration: 6.0 },
+            DirectedClip {
+                name: "c.mp4".into(),
+                start: 10.0,
+                duration: 5.0,
+            },
+            DirectedClip {
+                name: "a.mp4".into(),
+                start: 0.0,
+                duration: 6.0,
+            },
         ];
         let segs = plan_to_segments(&analyses, &plan, 8).expect("plan should resolve");
         assert_eq!(segs.len(), 2);
@@ -1017,10 +1029,26 @@ mod tests {
             clip("solo.mp4", 10.0, 5.0),
         ];
         let plan = vec![
-            DirectedClip { name: "nope.mp4".into(), start: 0.0, duration: 5.0 }, // unknown
-            DirectedClip { name: "trip".into(), start: 0.0, duration: 5.0 },     // ambiguous
-            DirectedClip { name: "solo.mp4".into(), start: 0.0, duration: 5.0 },
-            DirectedClip { name: "SOLO.MP4".into(), start: 1.0, duration: 4.0 }, // duplicate
+            DirectedClip {
+                name: "nope.mp4".into(),
+                start: 0.0,
+                duration: 5.0,
+            }, // unknown
+            DirectedClip {
+                name: "trip".into(),
+                start: 0.0,
+                duration: 5.0,
+            }, // ambiguous
+            DirectedClip {
+                name: "solo.mp4".into(),
+                start: 0.0,
+                duration: 5.0,
+            },
+            DirectedClip {
+                name: "SOLO.MP4".into(),
+                start: 1.0,
+                duration: 4.0,
+            }, // duplicate
         ];
         let segs = plan_to_segments(&analyses, &plan, 8).expect("plan should resolve");
         assert_eq!(segs.len(), 1);
@@ -1047,9 +1075,21 @@ mod tests {
             clip("c.mp4", 10.0, 7.0),
         ];
         let plan = vec![
-            DirectedClip { name: "a.mp4".into(), start: 0.0, duration: 5.0 },
-            DirectedClip { name: "b.mp4".into(), start: 0.0, duration: 5.0 },
-            DirectedClip { name: "c.mp4".into(), start: 0.0, duration: 5.0 },
+            DirectedClip {
+                name: "a.mp4".into(),
+                start: 0.0,
+                duration: 5.0,
+            },
+            DirectedClip {
+                name: "b.mp4".into(),
+                start: 0.0,
+                duration: 5.0,
+            },
+            DirectedClip {
+                name: "c.mp4".into(),
+                start: 0.0,
+                duration: 5.0,
+            },
         ];
         let segs = plan_to_segments(&analyses, &plan, 2).expect("plan should resolve");
         assert_eq!(segs.len(), 2);

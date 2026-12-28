@@ -211,10 +211,10 @@ impl Compositor {
         for (layer, source_frame) in layers_with_frames {
             if let Err(e) = self.composite_layer(&source_frame, &layer) {
                 log::warn!(
-                "failed to composite layer, skipping: source={} error={}",
-                layer.source_id,
-                e
-            );
+                    "failed to composite layer, skipping: source={} error={}",
+                    layer.source_id,
+                    e
+                );
                 // Mark the source degraded but keep rendering the rest of the scene.
                 let _ = self
                     .source_health
@@ -347,9 +347,9 @@ impl Compositor {
                 TransitionType::Fade => {
                     // Render the "from" scene into a temporary buffer using the
                     // same source buffers, then cross-fade with the "to" scene.
-                    let from_frame = self
-                        .render_scene(from_scene)
-                        .unwrap_or_else(|_| Frame::new(self.output_width, self.output_height, "compositor"));
+                    let from_frame = self.render_scene(from_scene).unwrap_or_else(|_| {
+                        Frame::new(self.output_width, self.output_height, "compositor")
+                    });
 
                     self.set_scene(to_scene.clone());
                     let to_frame = self.composite()?;
@@ -364,8 +364,7 @@ impl Compositor {
                         let from_val = from_frame.data[i] as f32;
                         let to_val = to_frame.data[i] as f32;
                         let alpha = progress;
-                        self.output_buffer[i] =
-                            (from_val * (1.0 - alpha) + to_val * alpha) as u8;
+                        self.output_buffer[i] = (from_val * (1.0 - alpha) + to_val * alpha) as u8;
                     }
 
                     let data = std::mem::take(&mut self.output_buffer);

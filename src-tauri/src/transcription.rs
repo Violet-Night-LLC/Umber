@@ -91,9 +91,7 @@ pub fn run_transcription(
         .arg("--model")
         .arg(model)
         .output()
-        .map_err(|e| {
-            format!("Could not run the transcription sidecar ({python} {script}): {e}")
-        })?;
+        .map_err(|e| format!("Could not run the transcription sidecar ({python} {script}): {e}"))?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     match parse_transcribe_output(&stdout) {
@@ -133,7 +131,8 @@ mod tests {
 
     #[test]
     fn parse_surfaces_sidecar_error() {
-        let json = r#"{"error": "faster-whisper is not installed. Run: pip install faster-whisper"}"#;
+        let json =
+            r#"{"error": "faster-whisper is not installed. Run: pip install faster-whisper"}"#;
         let err = parse_transcribe_output(json).unwrap_err();
         assert!(err.contains("faster-whisper"), "got: {err}");
     }
@@ -165,11 +164,14 @@ mod tests {
             .join("umber-live-transcript.srt")
             .to_string_lossy()
             .into_owned();
-        let result = run_transcription(&media, &out_srt, "base")
-            .expect("live transcription failed");
+        let result =
+            run_transcription(&media, &out_srt, "base").expect("live transcription failed");
         assert!(!result.text.is_empty(), "expected some transcript text");
         assert!(result.segment_count > 0);
         assert!(std::path::Path::new(&result.srt_path).is_file());
-        println!("transcribed ({}s, {}): {}", result.duration_secs, result.language, result.text);
+        println!(
+            "transcribed ({}s, {}): {}",
+            result.duration_secs, result.language, result.text
+        );
     }
 }

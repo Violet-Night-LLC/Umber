@@ -105,7 +105,12 @@ pub struct VirtualCamFrame {
 impl VirtualCamFrame {
     /// Create a new frame with the given dimensions
     pub fn new(width: u32, height: u32) -> Self {
-        let data = vec![0u8; (width as usize).saturating_mul(height as usize).saturating_mul(3)];
+        let data = vec![
+            0u8;
+            (width as usize)
+                .saturating_mul(height as usize)
+                .saturating_mul(3)
+        ];
         let timestamp_us = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_micros() as u64)
@@ -221,8 +226,12 @@ impl Clone for VirtualCamTelemetry {
             frames_pushed: AtomicU64::new(self.frames_pushed.load(Ordering::Relaxed)),
             frames_popped: AtomicU64::new(self.frames_popped.load(Ordering::Relaxed)),
             frames_dropped: AtomicU64::new(self.frames_dropped.load(Ordering::Relaxed)),
-            last_push_timestamp_us: AtomicU64::new(self.last_push_timestamp_us.load(Ordering::Relaxed)),
-            last_pop_timestamp_us: AtomicU64::new(self.last_pop_timestamp_us.load(Ordering::Relaxed)),
+            last_push_timestamp_us: AtomicU64::new(
+                self.last_push_timestamp_us.load(Ordering::Relaxed),
+            ),
+            last_pop_timestamp_us: AtomicU64::new(
+                self.last_pop_timestamp_us.load(Ordering::Relaxed),
+            ),
         }
     }
 }
@@ -372,7 +381,10 @@ impl VirtualCamFilter {
     ///
     /// Idempotent: starting an already-running filter returns `Ok(())`.
     pub fn start(&self) -> Result<(), VirtualCamError> {
-        let mut state = self.state.lock().map_err(|e| VirtualCamError::LockError(e.to_string()))?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|e| VirtualCamError::LockError(e.to_string()))?;
 
         if *state == FilterState::Running {
             log::debug!("virtual camera {} already running", self.name);
@@ -380,7 +392,11 @@ impl VirtualCamFilter {
         }
 
         *state = FilterState::Running;
-        let fmt = self.format.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let fmt = self
+            .format
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         log::info!("virtual camera {} started, format {:?}", self.name, fmt);
         Ok(())
     }
@@ -389,7 +405,10 @@ impl VirtualCamFilter {
     ///
     /// Idempotent: stopping an already-stopped filter returns `Ok(())`.
     pub fn stop(&self) -> Result<(), VirtualCamError> {
-        let mut state = self.state.lock().map_err(|e| VirtualCamError::LockError(e.to_string()))?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|e| VirtualCamError::LockError(e.to_string()))?;
 
         if *state == FilterState::Stopped {
             log::debug!("virtual camera {} already stopped", self.name);
@@ -398,14 +417,21 @@ impl VirtualCamFilter {
 
         *state = FilterState::Stopped;
         // Drain the buffer so no stale frames are delivered after stop.
-        self.frame_buffer.lock().map_err(|e| VirtualCamError::LockError(e.to_string()))?.frames.clear();
+        self.frame_buffer
+            .lock()
+            .map_err(|e| VirtualCamError::LockError(e.to_string()))?
+            .frames
+            .clear();
         log::info!("virtual camera {} stopped", self.name);
         Ok(())
     }
 
     /// Pause the filter
     pub fn pause(&self) -> Result<(), VirtualCamError> {
-        let mut state = self.state.lock().map_err(|e| VirtualCamError::LockError(e.to_string()))?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|e| VirtualCamError::LockError(e.to_string()))?;
 
         if *state == FilterState::Stopped {
             *state = FilterState::Paused;
@@ -420,7 +446,10 @@ impl VirtualCamFilter {
     /// If the buffer is full, the oldest frame is dropped and counted in
     /// telemetry. Frame dimensions are validated against the current format.
     pub fn push_frame(&self, frame: VirtualCamFrame) -> Result<(), VirtualCamError> {
-        let format = self.format.lock().map_err(|e| VirtualCamError::LockError(e.to_string()))?;
+        let format = self
+            .format
+            .lock()
+            .map_err(|e| VirtualCamError::LockError(e.to_string()))?;
 
         // Verify frame dimensions match
         if frame.width != format.width || frame.height != format.height {
@@ -445,22 +474,25 @@ impl VirtualCamFilter {
             .unwrap_or(0);
 
         let dropped = {
-            let mut buffer = self.frame_buffer.lock().map_err(|e| VirtualCamError::LockError(e.to_string()))?;
+            let mut buffer = self
+                .frame_buffer
+                .lock()
+                .map_err(|e| VirtualCamError::LockError(e.to_string()))?;
             buffer.push(frame)
         };
 
         self.telemetry.frames_pushed.fetch_add(1, Ordering::Relaxed);
-        self.telemetry.last_push_timestamp_us.store(now, Ordering::Relaxed);
+        self.telemetry
+            .last_push_timestamp_us
+            .store(now, Ordering::Relaxed);
 
         if dropped {
-            self.telemetry.frames_dropped.fetch_add(1, Ordering::Relaxed);
+            self.telemetry
+                .frames_dropped
+                .fetch_add(1, Ordering::Relaxed);
             log::warn!("ring buffer full, dropped oldest frame for {}", self.name);
         } else {
-            let buf_len = self
-                .frame_buffer
-                .lock()
-                .map(|b| b.len())
-                .unwrap_or(0);
+            let buf_len = self.frame_buffer.lock().map(|b| b.len()).unwrap_or(0);
             log::trace!("frame pushed for {} (buffer_len={})", self.name, buf_len);
         }
 
@@ -479,7 +511,9 @@ impl VirtualCamFilter {
                 .map(|d| d.as_micros() as u64)
                 .unwrap_or(0);
             self.telemetry.frames_popped.fetch_add(1, Ordering::Relaxed);
-            self.telemetry.last_pop_timestamp_us.store(now, Ordering::Relaxed);
+            self.telemetry
+                .last_pop_timestamp_us
+                .store(now, Ordering::Relaxed);
             log::trace!("frame popped for delivery for {}", self.name);
         }
         frame
@@ -492,7 +526,10 @@ impl VirtualCamFilter {
                 "Invalid dimensions".to_string(),
             ));
         }
-        let mut current = self.format.lock().map_err(|e| VirtualCamError::LockError(e.to_string()))?;
+        let mut current = self
+            .format
+            .lock()
+            .map_err(|e| VirtualCamError::LockError(e.to_string()))?;
         let name = self.name.clone();
         *current = format.clone();
         log::info!("video format for {} updated: {:?}", name, format);
@@ -509,10 +546,7 @@ impl VirtualCamFilter {
 
     /// Get the number of frames currently buffered
     pub fn buffered_frame_count(&self) -> usize {
-        self.frame_buffer
-            .lock()
-            .map(|b| b.len())
-            .unwrap_or(0)
+        self.frame_buffer.lock().map(|b| b.len()).unwrap_or(0)
     }
 
     /// Get a snapshot of current telemetry
@@ -732,7 +766,10 @@ impl VirtualCamManager {
         // 3. Add to the global filter category
 
         *registered = true;
-        log::info!("virtual camera {} registered with Windows", VIRTUAL_CAM_NAME);
+        log::info!(
+            "virtual camera {} registered with Windows",
+            VIRTUAL_CAM_NAME
+        );
         Ok(())
     }
 
@@ -754,7 +791,10 @@ impl VirtualCamManager {
         // 2. Remove from the global filter category
 
         *registered = false;
-        log::info!("virtual camera {} unregistered from Windows", VIRTUAL_CAM_NAME);
+        log::info!(
+            "virtual camera {} unregistered from Windows",
+            VIRTUAL_CAM_NAME
+        );
         Ok(())
     }
 

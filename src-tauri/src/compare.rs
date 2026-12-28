@@ -127,13 +127,17 @@ fn build_args(
         // Scale both to a common height (the smaller one — never upscale), then
         // hstack side by side. Output width = scaled widths summed.
         let h = left_info.height.min(right_info.height);
-        let mut filter = format!(
-            "[0:v]scale=-2:{h}[l];[1:v]scale=-2:{h}[r];[l][r]hstack=inputs=2[v]"
-        );
+        let mut filter =
+            format!("[0:v]scale=-2:{h}[l];[1:v]scale=-2:{h}[r];[l][r]hstack=inputs=2[v]");
         let mut maps: Vec<String> = vec!["-map".to_string(), "[v]".to_string()];
         let keep_audio = audio == CompareAudio::Keep && la;
         if keep_audio {
-            maps.extend(["-map".to_string(), "0:a".to_string(), "-c:a".to_string(), "aac".to_string()]);
+            maps.extend([
+                "-map".to_string(),
+                "0:a".to_string(),
+                "-c:a".to_string(),
+                "aac".to_string(),
+            ]);
         } else {
             maps.push("-an".to_string());
         }
@@ -141,7 +145,13 @@ fn build_args(
         args.push(std::mem::take(&mut filter));
         args.extend(maps);
         // End when the shorter clip ends.
-        args.extend(["-shortest".to_string(), "-c:v".to_string(), "libx264".to_string(), "-pix_fmt".to_string(), "yuv420p".to_string()]);
+        args.extend([
+            "-shortest".to_string(),
+            "-c:v".to_string(),
+            "libx264".to_string(),
+            "-pix_fmt".to_string(),
+            "yuv420p".to_string(),
+        ]);
         args.push(out.to_string());
     } else {
         // Sequential: letterbox/pad both clips to the left clip's resolution at
@@ -162,9 +172,12 @@ fn build_args(
             );
             filter.push_str(";[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]");
             vec![
-                "-map".to_string(), "[v]".to_string(),
-                "-map".to_string(), "[a]".to_string(),
-                "-c:a".to_string(), "aac".to_string(),
+                "-map".to_string(),
+                "[v]".to_string(),
+                "-map".to_string(),
+                "[a]".to_string(),
+                "-c:a".to_string(),
+                "aac".to_string(),
             ]
         } else {
             filter.push_str(";[v0][v1]concat=n=2:v=1:a=0[v]");
@@ -173,7 +186,12 @@ fn build_args(
         args.push("-filter_complex".to_string());
         args.push(std::mem::take(&mut filter));
         args.extend(maps);
-        args.extend(["-c:v".to_string(), "libx264".to_string(), "-pix_fmt".to_string(), "yuv420p".to_string()]);
+        args.extend([
+            "-c:v".to_string(),
+            "libx264".to_string(),
+            "-pix_fmt".to_string(),
+            "yuv420p".to_string(),
+        ]);
         args.push(out.to_string());
     }
     args
@@ -214,7 +232,12 @@ mod tests {
     use super::*;
 
     fn info(w: u32, h: u32, audio: bool) -> MediaInfo {
-        MediaInfo { width: w, height: h, duration_secs: 3.0, has_audio: audio }
+        MediaInfo {
+            width: w,
+            height: h,
+            duration_secs: 3.0,
+            has_audio: audio,
+        }
     }
 
     fn has(args: &[String], needle: &str) -> bool {
@@ -225,8 +248,20 @@ mod tests {
     fn split_stacks_at_common_height() {
         let l = info(1920, 1080, true);
         let r = info(1280, 720, true);
-        let args = build_args("l.mp4", "r.mp4", "o.mp4", CompareMode::Split, CompareAudio::Keep, &l, &r);
-        let filter = args.iter().find(|a| a.contains("hstack")).cloned().unwrap_or_default();
+        let args = build_args(
+            "l.mp4",
+            "r.mp4",
+            "o.mp4",
+            CompareMode::Split,
+            CompareAudio::Keep,
+            &l,
+            &r,
+        );
+        let filter = args
+            .iter()
+            .find(|a| a.contains("hstack"))
+            .cloned()
+            .unwrap_or_default();
         // Common height = min(1080, 720) = 720; both scaled to it.
         assert!(filter.contains("scale=-2:720[l]"), "got filter: {filter}");
         assert!(filter.contains("scale=-2:720[r]"), "got filter: {filter}");
@@ -237,16 +272,35 @@ mod tests {
     fn split_keeps_left_audio_when_present() {
         let l = info(640, 360, true);
         let r = info(640, 360, true);
-        let args = build_args("l.mp4", "r.mp4", "o.mp4", CompareMode::Split, CompareAudio::Keep, &l, &r);
+        let args = build_args(
+            "l.mp4",
+            "r.mp4",
+            "o.mp4",
+            CompareMode::Split,
+            CompareAudio::Keep,
+            &l,
+            &r,
+        );
         assert!(has(&args, "0:a"), "should map left audio");
-        assert!(!args.iter().any(|a| a == "-an"), "should not silence when keeping audio");
+        assert!(
+            !args.iter().any(|a| a == "-an"),
+            "should not silence when keeping audio"
+        );
     }
 
     #[test]
     fn split_silent_has_no_audio() {
         let l = info(640, 360, true);
         let r = info(640, 360, true);
-        let args = build_args("l.mp4", "r.mp4", "o.mp4", CompareMode::Split, CompareAudio::Silent, &l, &r);
+        let args = build_args(
+            "l.mp4",
+            "r.mp4",
+            "o.mp4",
+            CompareMode::Split,
+            CompareAudio::Silent,
+            &l,
+            &r,
+        );
         assert!(args.iter().any(|a| a == "-an"));
         assert!(!has(&args, "0:a"));
     }
@@ -255,15 +309,34 @@ mod tests {
     fn split_keep_without_left_audio_falls_back_to_silent() {
         let l = info(640, 360, false); // left has NO audio
         let r = info(640, 360, true);
-        let args = build_args("l.mp4", "r.mp4", "o.mp4", CompareMode::Split, CompareAudio::Keep, &l, &r);
-        assert!(args.iter().any(|a| a == "-an"), "left silent => -an (not right's audio)");
+        let args = build_args(
+            "l.mp4",
+            "r.mp4",
+            "o.mp4",
+            CompareMode::Split,
+            CompareAudio::Keep,
+            &l,
+            &r,
+        );
+        assert!(
+            args.iter().any(|a| a == "-an"),
+            "left silent => -an (not right's audio)"
+        );
     }
 
     #[test]
     fn split_ends_at_shorter_clip() {
         let l = info(640, 360, false);
         let r = info(640, 360, false);
-        let args = build_args("l.mp4", "r.mp4", "o.mp4", CompareMode::Split, CompareAudio::Silent, &l, &r);
+        let args = build_args(
+            "l.mp4",
+            "r.mp4",
+            "o.mp4",
+            CompareMode::Split,
+            CompareAudio::Silent,
+            &l,
+            &r,
+        );
         assert!(args.iter().any(|a| a == "-shortest"));
     }
 
@@ -271,32 +344,92 @@ mod tests {
     fn sequential_concats_in_order() {
         let l = info(1920, 1080, false);
         let r = info(1280, 720, false);
-        let args = build_args("l.mp4", "r.mp4", "o.mp4", CompareMode::Sequential, CompareAudio::Silent, &l, &r);
-        let filter = args.iter().find(|a| a.contains("concat")).cloned().unwrap_or_default();
-        assert!(filter.contains("[v0][v1]concat=n=2:v=1:a=0[v]"), "got: {filter}");
+        let args = build_args(
+            "l.mp4",
+            "r.mp4",
+            "o.mp4",
+            CompareMode::Sequential,
+            CompareAudio::Silent,
+            &l,
+            &r,
+        );
+        let filter = args
+            .iter()
+            .find(|a| a.contains("concat"))
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            filter.contains("[v0][v1]concat=n=2:v=1:a=0[v]"),
+            "got: {filter}"
+        );
     }
 
     #[test]
     fn sequential_pads_to_left_resolution() {
         let l = info(1920, 1080, false);
         let r = info(1280, 720, false);
-        let args = build_args("l.mp4", "r.mp4", "o.mp4", CompareMode::Sequential, CompareAudio::Silent, &l, &r);
-        let filter = args.iter().find(|a| a.contains("pad")).cloned().unwrap_or_default();
-        assert!(filter.contains("scale=1920:1080"), "should target left res: {filter}");
+        let args = build_args(
+            "l.mp4",
+            "r.mp4",
+            "o.mp4",
+            CompareMode::Sequential,
+            CompareAudio::Silent,
+            &l,
+            &r,
+        );
+        let filter = args
+            .iter()
+            .find(|a| a.contains("pad"))
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            filter.contains("scale=1920:1080"),
+            "should target left res: {filter}"
+        );
         assert!(filter.contains("pad=1920:1080"));
     }
 
     #[test]
     fn sequential_keeps_audio_only_when_both_have_it() {
         let both = (info(640, 360, true), info(640, 360, true));
-        let args = build_args("l.mp4", "r.mp4", "o.mp4", CompareMode::Sequential, CompareAudio::Keep, &both.0, &both.1);
-        let filter = args.iter().find(|a| a.contains("concat")).cloned().unwrap_or_default();
-        assert!(filter.contains("concat=n=2:v=1:a=1[v][a]"), "both audio => a=1: {filter}");
+        let args = build_args(
+            "l.mp4",
+            "r.mp4",
+            "o.mp4",
+            CompareMode::Sequential,
+            CompareAudio::Keep,
+            &both.0,
+            &both.1,
+        );
+        let filter = args
+            .iter()
+            .find(|a| a.contains("concat"))
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            filter.contains("concat=n=2:v=1:a=1[v][a]"),
+            "both audio => a=1: {filter}"
+        );
 
         let mixed = (info(640, 360, true), info(640, 360, false)); // right silent
-        let args2 = build_args("l.mp4", "r.mp4", "o.mp4", CompareMode::Sequential, CompareAudio::Keep, &mixed.0, &mixed.1);
-        let filter2 = args2.iter().find(|a| a.contains("concat")).cloned().unwrap_or_default();
-        assert!(filter2.contains("concat=n=2:v=1:a=0[v]"), "missing audio => video-only: {filter2}");
+        let args2 = build_args(
+            "l.mp4",
+            "r.mp4",
+            "o.mp4",
+            CompareMode::Sequential,
+            CompareAudio::Keep,
+            &mixed.0,
+            &mixed.1,
+        );
+        let filter2 = args2
+            .iter()
+            .find(|a| a.contains("concat"))
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            filter2.contains("concat=n=2:v=1:a=0[v]"),
+            "missing audio => video-only: {filter2}"
+        );
     }
 
     /// Renders real clips with the local FFmpeg. Skipped unless
@@ -328,20 +461,37 @@ mod tests {
             .join("umber-compare-live-split.mp4")
             .to_string_lossy()
             .into_owned();
-        let split = compare_clips(&left, &right, &split_out, CompareMode::Split, CompareAudio::Keep)
-            .expect("split compare failed");
+        let split = compare_clips(
+            &left,
+            &right,
+            &split_out,
+            CompareMode::Split,
+            CompareAudio::Keep,
+        )
+        .expect("split compare failed");
         assert!(std::path::Path::new(&split.output_path).is_file());
         assert!(split.width > 0 && split.height > 0);
-        println!("SPLIT: {}x{} over {:.1}s", split.width, split.height, split.duration_secs);
+        println!(
+            "SPLIT: {}x{} over {:.1}s",
+            split.width, split.height, split.duration_secs
+        );
 
         let seq_out = std::env::temp_dir()
             .join("umber-compare-live-seq.mp4")
             .to_string_lossy()
             .into_owned();
-        let seq =
-            compare_clips(&left, &right, &seq_out, CompareMode::Sequential, CompareAudio::Keep)
-                .expect("sequential compare failed");
+        let seq = compare_clips(
+            &left,
+            &right,
+            &seq_out,
+            CompareMode::Sequential,
+            CompareAudio::Keep,
+        )
+        .expect("sequential compare failed");
         assert!(std::path::Path::new(&seq.output_path).is_file());
-        println!("SEQUENTIAL: {}x{} over {:.1}s", seq.width, seq.height, seq.duration_secs);
+        println!(
+            "SEQUENTIAL: {}x{} over {:.1}s",
+            seq.width, seq.height, seq.duration_secs
+        );
     }
 }
