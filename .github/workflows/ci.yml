@@ -86,11 +86,13 @@ jobs:
         working-directory: ui
         run: npm ci
 
-      # Run the Tauri CLI from src-tauri/ (where tauri.conf.json lives). From
-      # ui/ it cannot see the config (src-tauri/ is a sibling, not a subfolder)
-      # and panics with "Couldn't recognize the current folder as a Tauri project".
+      # Build with the cargo-tauri plugin (cargo tauri build) - the same path the
+      # local build uses. The npm @tauri-apps/cli .bin shim proved unreliable on the
+      # runner (MODULE_NOT_FOUND for tauri.js despite a correct 2.11.4 lockfile), so
+      # the CLI is installed through cargo instead.
+      - name: Install tauri-cli
+        run: cargo install tauri-cli --version "^2.0"
+
       - name: Build Tauri app
         working-directory: src-tauri
-        shell: bash
-        run: |
-          PATH="$GITHUB_WORKSPACE/ui/node_modules/.bin:$PATH" tauri build
+        run: cargo tauri build
