@@ -6,6 +6,7 @@ pub mod compare;
 pub mod compositor;
 pub mod editor;
 pub mod frame;
+pub mod media_prep;
 pub mod output;
 pub mod scene;
 pub mod source_bus;
@@ -593,6 +594,16 @@ async fn compare_clips(
     .map_err(|e| e.to_string())?
 }
 
+/// Prepare an imported clip for glitch-free playback: probe the codec, and if
+/// WebView2 can't reliably decode it (HEVC / ProRes / 10-bit / VFR / odd audio),
+/// transcode to a safe H.264/AAC MP4. Runs off the main thread.
+#[tauri::command]
+async fn prepare_media(path: String) -> Result<media_prep::PreparedMedia, String> {
+    tauri::async_runtime::spawn_blocking(move || media_prep::prepare_media(&path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -641,6 +652,8 @@ pub fn run() {
             transcribe_media,
             // Clip comparison (split-screen / sequential, local FFmpeg)
             compare_clips,
+            // Imported-media preparation (probe + transcode to WebView2-safe MP4)
+            prepare_media,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

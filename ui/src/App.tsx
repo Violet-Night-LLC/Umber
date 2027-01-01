@@ -75,6 +75,14 @@ import "./App.css";
 // Types
 // ---------------------------------------------------------------------------
 
+/** Result of preparing an imported clip for glitch-free playback. */
+interface PreparedMedia {
+  /** Path the preview should load (the original or a transcoded copy). */
+  path: string;
+  /** True when a WebView2-safe H.264/AAC transcode was produced. */
+  transcoded: boolean;
+}
+
 interface GoProDetection {
   detected: boolean;
   camera_named: boolean;
@@ -797,14 +805,34 @@ function App() {
       if (paths.length === 0) return;
 
       const newItems: MediaItem[] = [];
+      let optimized = 0;
       for (const p of paths) {
         const id = `m${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
         const isImage = /\.(png|jpe?g|gif|webp|bmp)$/i.test(p);
         const name = p.split(/[\\/]/).pop() || id;
         const kind: MediaKind = isImage ? "image" : "video";
+
+        // Phone/camera .mov (and .avi/.mkv) files are often HEVC, ProRes, 10-bit
+        // or variable-frame-rate — codecs WebView2 can't decode smoothly (frozen
+        // frames, stutter, missing video). Probe the file and transcode to a
+        // safe H.264/AAC MP4 before loading. If preparation fails we still load
+        // the original so the clip shows up rather than vanishing.
+        let loadPath = p;
+        if (!isImage) {
+          try {
+            const prep = await invoke<PreparedMedia>("prepare_media", { path: p });
+            if (prep.transcoded) {
+              loadPath = prep.path;
+              optimized += 1;
+            }
+          } catch {
+            showToast(`Could not optimize ${name}; playing original`, "error");
+          }
+        }
+
         const item: MediaItem = { id, name, kind, enabled: true, active: true, path: p };
         newItems.push(item);
-        const el = loadMediaElement(pathToUrl(p), kind);
+        const el = loadMediaElement(pathToUrl(loadPath), kind);
         mediaElsRef.current.set(id, el);
         if (el instanceof HTMLVideoElement) initClipAudio(id, el);
       }
@@ -814,7 +842,9 @@ function App() {
       setIsCapturing(true);
       setConnectionState("Connected");
       setSourceHealth("Healthy");
-      showToast(`Imported ${newItems.length} file(s)`, "success");
+      const optimizedNote =
+        optimized > 0 ? ` · ${optimized} optimized for smooth playback` : "";
+      showToast(`Imported ${newItems.length} file(s)${optimizedNote}`, "success");
     } catch (err) {
       showToast(`Import failed: ${err instanceof Error ? err.message : String(err)}`, "error");
     }
