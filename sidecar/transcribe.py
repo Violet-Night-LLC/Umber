@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Umber transcription sidecar — local, offline speech-to-text via faster-whisper.
+Kinera transcription sidecar — local, offline speech-to-text via faster-whisper.
 
-Invoked by the Umber Rust backend:
+Invoked by the Kinera Rust backend:
 
     python transcribe.py <audio_or_video> <out_srt> [--model base] [--language en]
 

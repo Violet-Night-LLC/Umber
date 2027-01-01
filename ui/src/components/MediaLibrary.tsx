@@ -157,7 +157,7 @@ export function MediaLibrary({
               className={`media-card ${item.enabled ? "selected" : ""} draggable`}
               draggable
               onDragStart={(e) => {
-                e.dataTransfer.setData("application/studigo-media", JSON.stringify([item]));
+                e.dataTransfer.setData("application/kinera-media", JSON.stringify([item]));
                 e.dataTransfer.effectAllowed = "move";
               }}
               onClick={() => onToggle(item.id)}

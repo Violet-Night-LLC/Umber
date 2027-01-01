@@ -95,10 +95,10 @@ test("chooseRecordingMimeType prefers vp9 and falls back through the candidate l
 
 test("stillFileName builds a Windows-safe PNG name", () => {
   const name = stillFileName(new Date("2026-12-25T21:30:45.123Z"));
-  assert.equal(name, "umber-still-2026-12-25T21-30-45-123Z.png");
+  assert.equal(name, "kinera-still-2026-12-25T21-30-45-123Z.png");
   assert.ok(!/[.:]/.test(name.slice(0, -4)), "filename must avoid : and . on Windows");
 });
 test("recordingFileName builds a Windows-safe WebM name", () => {
   const name = recordingFileName(new Date("2026-12-25T21:30:45.123Z"));
-  assert.equal(name, "umber-recording-2026-12-25T21-30-45-123Z.webm");
+  assert.equal(name, "kinera-recording-2026-12-25T21-30-45-123Z.webm");
 });

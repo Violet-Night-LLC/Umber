@@ -93,7 +93,7 @@ export function ComparePanel({ onNotify }: ComparePanelProps) {
     try {
       const folder = loadSaveFolder(window.localStorage);
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-      const base = `umber-compare-${stamp}.mp4`;
+      const base = `kinera-compare-${stamp}.mp4`;
       const outPath = folder ? `${folder.replace(/[\\/]+$/, "")}/${base}` : base;
       const res = await invoke<CompareResult>("compare_clips", {
         left_path: left,

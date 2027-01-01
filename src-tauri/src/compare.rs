@@ -458,7 +458,7 @@ mod tests {
         };
 
         let split_out = std::env::temp_dir()
-            .join("umber-compare-live-split.mp4")
+            .join("kinera-compare-live-split.mp4")
             .to_string_lossy()
             .into_owned();
         let split = compare_clips(
@@ -477,7 +477,7 @@ mod tests {
         );
 
         let seq_out = std::env::temp_dir()
-            .join("umber-compare-live-seq.mp4")
+            .join("kinera-compare-live-seq.mp4")
             .to_string_lossy()
             .into_owned();
         let seq = compare_clips(

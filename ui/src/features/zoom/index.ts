@@ -1,7 +1,7 @@
 /**
  * Pure zoom/crop logic for source rendering.
  *
- * Umber renders sources with aspect-fit (letterbox), so a wide-angle lens —
+ * Kinera renders sources with aspect-fit (letterbox), so a wide-angle lens —
  * especially a GoPro in webcam mode — shows its full distorted field of view,
  * with barrel distortion strongest at the edges (the "fisheye" look). Zoom
  * crops a centered sub-rectangle of the source (the least-distorted region) and
@@ -112,7 +112,7 @@ export interface SourceDrawRect {
  * Resolve a source draw into a crop + destination rectangle, combining two steps:
  *
  * 1. **Aspect-fit** the source into the target cell (letterbox / pillarbox), exactly
- *    as Umber's renderer has always done — the fitted rect is `dx, dy, dw, dh`.
+ *    as Kinera's renderer has always done — the fitted rect is `dx, dy, dw, dh`.
  * 2. **Center-crop** the source at the given `zoom` (via {@link computeZoomCrop}), so
  *    the drawn region is `sx, sy, sw, sh` and is magnified into the same fitted rect.
  *

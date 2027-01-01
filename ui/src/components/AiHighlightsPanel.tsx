@@ -126,7 +126,7 @@ export function AiHighlightsPanel({ onNotify }: AiHighlightsPanelProps) {
     try {
       const outPath = await save({
         title: "Save highlight reel",
-        defaultPath: "umber-highlights.mp4",
+        defaultPath: "kinera-highlights.mp4",
         filters: [{ name: "MP4 video", extensions: ["mp4"] }],
       });
       if (!outPath) {

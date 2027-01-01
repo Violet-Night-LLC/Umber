@@ -228,7 +228,7 @@ pub struct PreparedMedia {
 
 /// Directory for cached transcodes, under the system temp dir.
 fn cache_dir() -> PathBuf {
-    let dir = std::env::temp_dir().join("studigo-media-prep");
+    let dir = std::env::temp_dir().join("kinera-media-prep");
     let _ = std::fs::create_dir_all(&dir);
     dir
 }

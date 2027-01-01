@@ -27,7 +27,7 @@ export function PreviewPanel({
   const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     setIsDragOver(false);
-    const payload = event.dataTransfer.getData("application/studigo-media");
+    const payload = event.dataTransfer.getData("application/kinera-media");
     if (!payload) return;
 
     try {
@@ -74,12 +74,12 @@ export function PreviewPanel({
         className={`preview-stage${isDragOver ? " drop-target" : ""}`}
         onDoubleClick={onDoubleClick}
         onDragEnter={(event) => {
-          if (event.dataTransfer.types.includes("application/studigo-media")) {
+          if (event.dataTransfer.types.includes("application/kinera-media")) {
             setIsDragOver(true);
           }
         }}
         onDragOver={(event) => {
-          if (event.dataTransfer.types.includes("application/studigo-media")) {
+          if (event.dataTransfer.types.includes("application/kinera-media")) {
             event.preventDefault();
             event.dataTransfer.dropEffect = "copy";
             setIsDragOver(true);

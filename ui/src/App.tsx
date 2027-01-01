@@ -1479,7 +1479,7 @@ function App() {
             </svg>
           </div>
           <div className="brand-text">
-            <strong>Umber</strong>
+            <strong>Kinera</strong>
           </div>
         </div>
         <div className="header-actions">

@@ -57,7 +57,7 @@ export function AiStitchPanel({ onNotify }: AiStitchPanelProps) {
     try {
       const outPath = await save({
         title: "Save stitched video",
-        defaultPath: "studigo-ai-stitch.mp4",
+        defaultPath: "kinera-ai-stitch.mp4",
         filters: [{ name: "MP4 video", extensions: ["mp4"] }],
       });
       if (!outPath) {

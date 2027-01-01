@@ -11,7 +11,7 @@
  */
 export function stillFileName(now: Date): string {
   const iso = now.toISOString().replace(/[:.]/g, "-");
-  return `umber-still-${iso}.png`;
+  return `kinera-still-${iso}.png`;
 }
 
 /**
@@ -20,5 +20,5 @@ export function stillFileName(now: Date): string {
  */
 export function recordingFileName(now: Date): string {
   const iso = now.toISOString().replace(/[:.]/g, "-");
-  return `umber-recording-${iso}.webm`;
+  return `kinera-recording-${iso}.webm`;
 }

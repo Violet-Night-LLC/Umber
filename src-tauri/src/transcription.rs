@@ -161,7 +161,7 @@ mod tests {
             }
         };
         let out_srt = std::env::temp_dir()
-            .join("umber-live-transcript.srt")
+            .join("kinera-live-transcript.srt")
             .to_string_lossy()
             .into_owned();
         let result =

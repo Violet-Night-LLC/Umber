@@ -665,7 +665,7 @@ mod save_media_file_tests {
 
     #[test]
     fn writes_the_file_and_returns_its_path() {
-        let dir = std::env::temp_dir().join("studigo-save-media-test");
+        let dir = std::env::temp_dir().join("kinera-save-media-test");
         std::fs::create_dir_all(&dir).unwrap();
         let out = save_media_file(
             dir.to_string_lossy().into_owned(),
@@ -691,7 +691,7 @@ mod save_media_file_tests {
     #[test]
     fn rejects_a_missing_folder() {
         let err = save_media_file(
-            "Z:\\studigo-definitely-missing".into(),
+            "Z:\\kinera-definitely-missing".into(),
             "a.png".into(),
             vec![],
         )
@@ -712,7 +712,7 @@ mod recent_clips_tests {
 
     #[test]
     fn finds_video_files_and_skips_others() {
-        let dir = temp_dir("umber-recent-clips-find");
+        let dir = temp_dir("kinera-recent-clips-find");
         std::fs::write(dir.join("a.webm"), b"x").unwrap();
         std::fs::write(dir.join("b.mp4"), b"x").unwrap();
         std::fs::write(dir.join("notes.txt"), b"x").unwrap();
@@ -727,13 +727,13 @@ mod recent_clips_tests {
 
     #[test]
     fn missing_folder_returns_empty() {
-        let clips = scan_recent_clips("Z:/umber-no-such-folder", 168, 12).unwrap();
+        let clips = scan_recent_clips("Z:/kinera-no-such-folder", 168, 12).unwrap();
         assert!(clips.is_empty());
     }
 
     #[test]
     fn truncates_to_max_count() {
-        let dir = temp_dir("umber-recent-clips-limit");
+        let dir = temp_dir("kinera-recent-clips-limit");
         for i in 0..5 {
             std::fs::write(dir.join(format!("clip{i}.webm")), b"x").unwrap();
         }
