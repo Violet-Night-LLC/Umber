@@ -36,12 +36,14 @@ import {
 import type { BrowserRecorder, RecordingState } from "./features/recording/index.ts";
 import { loadSaveFolder, planMediaSave, saveSaveFolder } from "./features/storage/index.ts";
 import { computeFitRect, computeZoomCrop, type SourceCrop } from "./features/zoom/index.ts";
+import { orderSceneDrawables } from "./features/reaction/index.ts";
 import { BackgroundPanel } from "./components/BackgroundPanel";
 import { FramingPanel } from "./components/FramingPanel";
 import { AiHighlightsPanel } from "./components/AiHighlightsPanel";
 import { CompanionPanel } from "./components/CompanionPanel";
 import { TranscriptionPanel } from "./components/TranscriptionPanel";
 import { ComparePanel } from "./components/ComparePanel";
+import { ReactionPanel } from "./components/ReactionPanel";
 import {
   DEFAULT_BACKGROUND_SETTINGS,
   backgroundAppliesTo,
@@ -310,6 +312,9 @@ function App() {
   const [mediaItems, setMediaItems] = useState<MediaItem[]>([]);
   const [clipAudio, setClipAudio] = useState<Record<string, ClipAudioState>>({});
   const [sceneLayout, setSceneLayout] = useState<SceneLayout>("single");
+  // Reaction mode: when true, enabled clips lead (left/primary slot) instead of
+  // the camera. Toggled from the Reaction panel.
+  const [mediaFirst, setMediaFirst] = useState<boolean>(false);
   const [fps, setFps] = useState<number>(0);
   const [resolution, setResolution] = useState<string>("1920x1080");
   const [isCapturing, setIsCapturing] = useState<boolean>(false);
@@ -365,8 +370,8 @@ function App() {
       })
       .map((s) => s.id);
     const media = mediaItems.filter((m) => m.enabled).map((m) => `media:${m.id}`);
-    return [...fixed, ...media];
-  }, [sources, mediaItems]);
+    return orderSceneDrawables(fixed, media, mediaFirst);
+  }, [sources, mediaItems, mediaFirst]);
 
   const drawSource = useCallback(
     (ctx: CanvasRenderingContext2D, sourceId: string, x: number, y: number, w: number, h: number): boolean => {
@@ -1017,6 +1022,23 @@ function App() {
   // Recording
   // ---------------------------------------------------------------------------
 
+  // Restart every enabled video clip from t=0 so commentary lines up with the
+  // clip. Used by the Reaction panel and automatically when recording begins.
+  const restartSceneClips = useCallback(() => {
+    for (const item of mediaItems) {
+      if (!item.enabled || item.kind !== "video") continue;
+      const el = mediaElsRef.current.get(item.id);
+      if (el instanceof HTMLVideoElement) {
+        try {
+          el.currentTime = 0;
+          el.play().catch(() => {});
+        } catch {
+          // Best-effort: a clip that isn't ready simply won't restart.
+        }
+      }
+    }
+  }, [mediaItems]);
+
   const stopCapture = useCallback(() => {
     if (countdownTimerRef.current) {
       clearInterval(countdownTimerRef.current);
@@ -1122,6 +1144,9 @@ function App() {
         return;
       }
 
+      // Align reaction commentary: restart any enabled clips from the top.
+      restartSceneClips();
+
       let captureStream: MediaStream | null = null;
       try {
         const videoStream = canvas.captureStream(30);
@@ -1195,7 +1220,7 @@ function App() {
         setRecordingState((prev) => resetRecording(prev, String(err)));
       }
     });
-  }, [showToast, startCountdown, isCapturing, saveCapturedFile, audioSource, audioDeviceId]);
+  }, [showToast, startCountdown, isCapturing, saveCapturedFile, restartSceneClips, audioSource, audioDeviceId]);
 
   const stopRecording = useCallback(() => {
     if (mediaRecorderRef.current?.active) {
@@ -1511,6 +1536,14 @@ function App() {
           {/* Right: Controls */}
           <div className="controls-panel">
             <LayoutSelector layout={sceneLayout} onSelect={setSceneLayout} />
+            {mediaItems.length > 0 && (
+              <ReactionPanel
+                active={mediaItems.some((m) => m.enabled)}
+                mediaFirst={mediaFirst}
+                onToggleSides={() => setMediaFirst((v) => !v)}
+                onRestartClips={restartSceneClips}
+              />
+            )}
             <RecordingControls {...recordingProps} />
             <BackgroundPanel
               settings={background}
