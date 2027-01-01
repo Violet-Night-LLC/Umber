@@ -13,7 +13,7 @@ import { LayoutSelector, SceneLayout } from "./components/LayoutSelector";
 import { PreviewPanel, PreviewPanelProps } from "./components/PreviewPanel";
 import { RecordingControls, RecordingControlsProps } from "./components/RecordingControls";
 import { StatusBar, ConnectionState, HealthState } from "./components/StatusBar";
-import { SettingsPanel, SettingsPanelProps } from "./components/SettingsPanel";
+import { SettingsPanel, SettingsPanelProps, AudioSourceMode } from "./components/SettingsPanel";
 import { ToastContainer, Toast } from "./components/ToastContainer";
 import { canRecordPreview } from "./previewRecordability.mjs";
 import {
@@ -317,7 +317,10 @@ function App() {
   const [connectionState, setConnectionState] = useState<ConnectionState>("Disconnected");
   const [sourceHealth, setSourceHealth] = useState<HealthState>("Uninitialized");
   const [autoReconnect, setAutoReconnect] = useState<boolean>(true);
-  const [micEnabled, setMicEnabled] = useState<boolean>(true);
+  const [audioSource, setAudioSource] = useState<AudioSourceMode>("microphone");
+  const [audioDeviceId, setAudioDeviceId] = useState<string>("");
+  const [audioInputDevices, setAudioInputDevices] = useState<MediaDeviceInfo[]>([]);
+  const systemAudioStreamRef = useRef<MediaStream | null>(null);
   const [recordingState, setRecordingState] = useState<RecordingState>({
     state: "idle",
     duration: 0,
@@ -1123,14 +1126,33 @@ function App() {
       try {
         const videoStream = canvas.captureStream(30);
         captureStream = videoStream;
-        // A canvas stream carries video only. Pull in the microphone (the OS
-        // default input) so the recording isn't silent, when audio is enabled.
-        if (micEnabled) {
+        // Add audio according to the selected source: microphone (optionally a
+        // specific device), a system-audio loopback, or both. Every capture is
+        // best-effort — a failure never blocks the video recording.
+        const addAudioTracks = (stream: MediaStream) => {
+          stream.getAudioTracks().forEach((track) => videoStream.addTrack(track));
+        };
+        if (audioSource === "microphone" || audioSource === "both") {
           try {
-            const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-            micStream.getAudioTracks().forEach((track) => videoStream.addTrack(track));
+            const micStream = await navigator.mediaDevices.getUserMedia(
+              audioDeviceId
+                ? { audio: { deviceId: { exact: audioDeviceId } } }
+                : { audio: true },
+            );
+            addAudioTracks(micStream);
           } catch {
-            showToast("Microphone unavailable; recording video only.", "error");
+            showToast("Microphone unavailable; recording without it.", "error");
+          }
+        }
+        if (audioSource === "system" || audioSource === "both") {
+          const sysStream = systemAudioStreamRef.current;
+          if (sysStream && sysStream.getAudioTracks().some((t) => t.readyState === "live")) {
+            addAudioTracks(sysStream);
+          } else {
+            showToast(
+              "System audio is not active — pick it in Settings and share audio, or switch the source to a microphone.",
+              "error",
+            );
           }
         }
         const recorder = createBrowserRecorder(videoStream, {
@@ -1173,7 +1195,7 @@ function App() {
         setRecordingState((prev) => resetRecording(prev, String(err)));
       }
     });
-  }, [showToast, startCountdown, isCapturing, saveCapturedFile, micEnabled]);
+  }, [showToast, startCountdown, isCapturing, saveCapturedFile, audioSource, audioDeviceId]);
 
   const stopRecording = useCallback(() => {
     if (mediaRecorderRef.current?.active) {
@@ -1279,6 +1301,79 @@ function App() {
     showToast("Save folder reset to Downloads.", "success");
   }, [showToast]);
 
+  // ---- Audio source: device list + system-audio loopback capture -----------
+
+  // Populate the microphone dropdown. deviceId is always available; friendly
+  // labels only appear after the user grants mic permission, so fall back to an
+  // index-based name until then.
+  const refreshAudioDevices = useCallback(async () => {
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      setAudioInputDevices(devices.filter((d) => d.kind === "audioinput"));
+    } catch {
+      // Enumeration unavailable; keep the current list.
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshAudioDevices();
+  }, [refreshAudioDevices, audioSource]);
+
+  // Capture a system-audio loopback through the screen-share API (the same
+  // getDisplayMedia the screen source already uses). Only the audio tracks are
+  // kept; the video track is stopped immediately. Runs from the source picker's
+  // change event so the browser's transient-activation requirement is met.
+  const captureSystemAudio = useCallback(async () => {
+    systemAudioStreamRef.current?.getTracks().forEach((t) => t.stop());
+    systemAudioStreamRef.current = null;
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+      stream.getVideoTracks().forEach((t) => t.stop());
+      const audioTracks = stream.getAudioTracks();
+      if (audioTracks.length === 0) {
+        stream.getTracks().forEach((t) => t.stop());
+        showToast(
+          "No system audio was shared. Pick a surface and turn on the audio-sharing option, or use a microphone.",
+          "error",
+        );
+        return;
+      }
+      systemAudioStreamRef.current = stream;
+      audioTracks.forEach((t) => {
+        t.onended = () => {
+          if (systemAudioStreamRef.current === stream) systemAudioStreamRef.current = null;
+        };
+      });
+      showToast("System audio captured.", "success");
+    } catch (err) {
+      showToast("System audio capture failed: " + String(err), "error");
+    }
+  }, [showToast]);
+
+  const handleAudioSourceChange = useCallback(
+    (mode: AudioSourceMode) => {
+      setAudioSource(mode);
+      if (mode === "system" || mode === "both") {
+        void captureSystemAudio();
+      }
+    },
+    [captureSystemAudio],
+  );
+
+  // Release the loopback stream when the source no longer needs it, and on unmount.
+  useEffect(() => {
+    if (audioSource !== "system" && audioSource !== "both") {
+      systemAudioStreamRef.current?.getTracks().forEach((t) => t.stop());
+      systemAudioStreamRef.current = null;
+    }
+  }, [audioSource]);
+
+  useEffect(() => {
+    return () => {
+      systemAudioStreamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
+
   const settingsProps: SettingsPanelProps = {
     outputResolution: resolution,
     onResolutionChange: (value) => {
@@ -1286,8 +1381,14 @@ function App() {
     },
     autoReconnect,
     onAutoReconnectChange: setAutoReconnect,
-    micEnabled,
-    onMicEnabledChange: setMicEnabled,
+    audioSource,
+    onAudioSourceChange: handleAudioSourceChange,
+    audioDevices: audioInputDevices.map((d, i) => ({
+      deviceId: d.deviceId,
+      label: d.label || `Microphone ${i + 1}`,
+    })),
+    audioDeviceId,
+    onAudioDeviceChange: setAudioDeviceId,
     isCapturing,
     onStopCapture: stopCapture,
     onClose: () => setShowSettings(false),

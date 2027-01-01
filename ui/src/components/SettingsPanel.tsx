@@ -1,10 +1,20 @@
+export type AudioSourceMode = "off" | "microphone" | "system" | "both";
+
+export interface AudioDeviceOption {
+  deviceId: string;
+  label: string;
+}
+
 export interface SettingsPanelProps {
   outputResolution: string;
   onResolutionChange: (value: string) => void;
   autoReconnect: boolean;
   onAutoReconnectChange: (checked: boolean) => void;
-  micEnabled: boolean;
-  onMicEnabledChange: (checked: boolean) => void;
+  audioSource: AudioSourceMode;
+  onAudioSourceChange: (mode: AudioSourceMode) => void;
+  audioDevices: AudioDeviceOption[];
+  audioDeviceId: string;
+  onAudioDeviceChange: (deviceId: string) => void;
   isCapturing: boolean;
   onStopCapture: () => void;
   onClose: () => void;
@@ -18,8 +28,11 @@ export function SettingsPanel({
   onResolutionChange,
   autoReconnect,
   onAutoReconnectChange,
-  micEnabled,
-  onMicEnabledChange,
+  audioSource,
+  onAudioSourceChange,
+  audioDevices,
+  audioDeviceId,
+  onAudioDeviceChange,
   isCapturing,
   onStopCapture,
   onClose,
@@ -27,6 +40,9 @@ export function SettingsPanel({
   onChooseFolder,
   onResetFolder,
 }: SettingsPanelProps) {
+  const showMicPicker = audioSource === "microphone" || audioSource === "both";
+  const usesSystemAudio = audioSource === "system" || audioSource === "both";
+
   return (
     <section className="panel settings-panel">
       <div className="panel-header">
@@ -41,6 +57,7 @@ export function SettingsPanel({
           ✕
         </button>
       </div>
+
       <div className="panel-body">
         <div className="settings-section">
           <div className="setting-row">
@@ -86,19 +103,49 @@ export function SettingsPanel({
               aria-label="Auto-reconnect on disconnect"
             />
           </div>
+
           <div className="setting-row">
-            <label>Microphone</label>
-            <input
-              type="checkbox"
-              className="setting-switch"
-              checked={micEnabled}
-              onChange={(e) => onMicEnabledChange(e.target.checked)}
-              aria-label="Include microphone audio in recordings"
-              title="Record audio from the default microphone"
-            />
+            <label>Audio source</label>
+            <select
+              value={audioSource}
+              onChange={(e) => onAudioSourceChange(e.target.value as AudioSourceMode)}
+              aria-label="Audio source for recordings"
+              title="Choose what recordings capture audio from"
+            >
+              <option value="microphone">Microphone</option>
+              <option value="system">System audio</option>
+              <option value="both">Microphone + system audio</option>
+              <option value="off">No audio</option>
+            </select>
           </div>
+          {showMicPicker && (
+            <div className="setting-row">
+              <label>Microphone</label>
+              <select
+                value={audioDeviceId}
+                onChange={(e) => onAudioDeviceChange(e.target.value)}
+                aria-label="Microphone input device"
+                title="Choose which microphone to record"
+              >
+                <option value="">System default</option>
+                {audioDevices.map((device) => (
+                  <option key={device.deviceId} value={device.deviceId}>
+                    {device.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {usesSystemAudio && (
+            <p className="recording-hint">
+              System audio is captured through the screen-share picker. Choose a surface and turn on
+              the audio-sharing option. If audio can't be shared here, recordings fall back to the
+              microphone or video only.
+            </p>
+          )}
         </div>
       </div>
+
       <div className="panel-footer">
         <button
           type="button"
